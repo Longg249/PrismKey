@@ -8,6 +8,7 @@ mod features;
 mod monitor;
 mod tray;
 mod visualizer;
+mod volume;
 
 use config::{
     load_config, save_config, CUSTOM_CATEGORIES, CUSTOM_MODES, DRIVERS, IDLE_MODES,
@@ -19,6 +20,7 @@ use monitor::MonitorController;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tray::{TrayAction, TrayManager};
+use volume::VolumeController;
 
 const BG_DARK: Color32 = Color32::from_rgb(11, 14, 20);
 const CARD_BG: Color32 = Color32::from_rgb(19, 24, 35);
@@ -144,6 +146,7 @@ struct PrismKeyApp {
     engine: MusicRgbEngine,
     tray: TrayManager,
     monitors: MonitorController,
+    volume: VolumeController,
 }
 
 impl PrismKeyApp {
@@ -152,7 +155,8 @@ impl PrismKeyApp {
         let engine = MusicRgbEngine::start(cfg);
         let monitors = MonitorController::start();
         let tray = TrayManager::start(monitors.adjuster());
-        Self { engine, tray, monitors }
+        let volume = VolumeController::start();
+        Self { engine, tray, monitors, volume }
     }
 }
 
@@ -334,6 +338,81 @@ impl eframe::App for PrismKeyApp {
                             egui::FontId::proportional(10.0),
                             if s.is_beat { ACCENT_PINK } else { TEXT_MUTED },
                         );
+                    });
+                });
+
+                ui.add_space(7.0);
+
+                // =============================================================
+                // 2.5 Quick Control Bar: Audio/Bluetooth Volume & HDMI Brightness
+                // =============================================================
+                card_frame().show(ui, |ui| {
+                    ui.columns(2, |qcols| {
+                        // Left: System / Bluetooth Audio Volume + Mute
+                        qcols[0].horizontal(|ui| {
+                            let (cur_vol, is_muted) = self.volume.get();
+                            let mut vol_pct = (cur_vol * 100.0).round() as u32;
+                            let mute_btn = egui::Button::new(
+                                RichText::new(if is_muted { "Muted" } else { "Audio" })
+                                    .size(11.5)
+                                    .strong()
+                                    .color(if is_muted { Color32::WHITE } else { ACCENT_CYAN }),
+                            )
+                            .fill(if is_muted {
+                                Color32::from_rgb(210, 65, 95)
+                            } else {
+                                Color32::from_rgb(24, 34, 48)
+                            })
+                            .stroke(Stroke::new(1.0_f32, if is_muted { ACCENT_PINK } else { CARD_BORDER }))
+                            .rounding(Rounding::same(6.0))
+                            .min_size(Vec2::new(54.0, 22.0));
+                            if ui.add(mute_btn).on_hover_text("Click to Mute / Unmute").clicked() {
+                                self.volume.toggle_mute();
+                            }
+
+                            ui.label(
+                                RichText::new(format!("{:3}%", if is_muted { 0 } else { vol_pct }))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.spacing_mut().slider_width = (ui.available_width() - 14.0).max(100.0);
+                            if ui
+                                .add(egui::Slider::new(&mut vol_pct, 0..=100).show_value(false))
+                                .changed()
+                            {
+                                self.volume.set_volume(vol_pct as f32 / 100.0);
+                            }
+                        });
+
+                        // Right: External HDMI Monitor Brightness (DDC/CI) + Scan
+                        qcols[1].horizontal(|ui| {
+                            let mon_list = self.monitors.monitors();
+                            ui.label(RichText::new("HDMI").size(11.5).strong().color(Color32::from_rgb(255, 200, 80)));
+                            if let Some(mon) = mon_list.first() {
+                                let mut val = mon.cur;
+                                ui.label(
+                                    RichText::new(format!("{:3}%", val))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                );
+                                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(90.0);
+                                if ui
+                                    .add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false))
+                                    .changed()
+                                {
+                                    self.monitors.set_brightness(0, val);
+                                }
+                            } else {
+                                ui.label(RichText::new("No DDC/CI monitor").size(11.5).color(TEXT_MUTED));
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Scan").on_hover_text("Rescan external HDMI/DP monitors").clicked() {
+                                    self.monitors.rescan();
+                                }
+                            });
+                        });
                     });
                 });
 
@@ -668,32 +747,12 @@ impl eframe::App for PrismKeyApp {
                                 ui.end_row();
                             });
 
-                        ui.add_space(5.0);
-                        ui.separator();
-                        ui.add_space(3.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("HDMI MONITOR (DDC/CI)").size(10.5).strong().color(TEXT_MUTED));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Scan").on_hover_text("Rescan external HDMI/DP monitors").clicked() {
-                                    self.monitors.rescan();
-                                }
-                            });
-                        });
-                        ui.add_space(3.0);
-                        let mon_list = self.monitors.monitors();
-                        if mon_list.is_empty() {
-                            ui.label(RichText::new("No DDC/CI monitor detected").size(11.0).color(TEXT_MUTED));
-                        } else {
-                            for (mi, mon) in mon_list.iter().enumerate() {
-                                let mut val = mon.cur;
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(format!("{} ({}%)", mon.name, val)).size(11.0));
-                                    if ui.add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false)).changed() {
-                                        self.monitors.set_brightness(mi, val);
-                                    }
-                                });
-                            }
-                        }
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Press Apply to write side LEDs safely (USB-C Wired).")
+                                .size(10.5)
+                                .color(TEXT_MUTED),
+                        );
                     });
                 });
 
@@ -728,8 +787,8 @@ impl eframe::App for PrismKeyApp {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([920.0, 615.0])
-            .with_min_inner_size([860.0, 585.0]),
+            .with_inner_size([920.0, 625.0])
+            .with_min_inner_size([860.0, 595.0]),
         ..Default::default()
     };
     eframe::run_native(
