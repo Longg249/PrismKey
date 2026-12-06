@@ -5,6 +5,7 @@ mod config;
 mod drivers;
 mod engine;
 mod features;
+mod monitor;
 mod tray;
 mod visualizer;
 
@@ -14,6 +15,7 @@ use config::{
 };
 use eframe::egui::{self, Color32, Margin, RichText, Rounding, Stroke, Vec2};
 use engine::MusicRgbEngine;
+use monitor::MonitorController;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tray::{TrayAction, TrayManager};
@@ -141,6 +143,7 @@ fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str
 struct PrismKeyApp {
     engine: MusicRgbEngine,
     tray: TrayManager,
+    monitors: MonitorController,
 }
 
 impl PrismKeyApp {
@@ -148,7 +151,8 @@ impl PrismKeyApp {
         let cfg = load_config();
         let engine = MusicRgbEngine::start(cfg);
         let tray = TrayManager::start();
-        Self { engine, tray }
+        let monitors = MonitorController::start();
+        Self { engine, tray, monitors }
     }
 }
 
@@ -664,12 +668,32 @@ impl eframe::App for PrismKeyApp {
                                 ui.end_row();
                             });
 
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Press Apply to write side LEDs safely (Wired USB-C only).")
-                                .size(10.5)
-                                .color(TEXT_MUTED),
-                        );
+                        ui.add_space(5.0);
+                        ui.separator();
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("HDMI MONITOR (DDC/CI)").size(10.5).strong().color(TEXT_MUTED));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Scan").on_hover_text("Rescan external HDMI/DP monitors").clicked() {
+                                    self.monitors.rescan();
+                                }
+                            });
+                        });
+                        ui.add_space(3.0);
+                        let mon_list = self.monitors.monitors();
+                        if mon_list.is_empty() {
+                            ui.label(RichText::new("No DDC/CI monitor detected").size(11.0).color(TEXT_MUTED));
+                        } else {
+                            for (mi, mon) in mon_list.iter().enumerate() {
+                                let mut val = mon.cur;
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(format!("{} ({}%)", mon.name, val)).size(11.0));
+                                    if ui.add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false)).changed() {
+                                        self.monitors.set_brightness(mi, val);
+                                    }
+                                });
+                            }
+                        }
                     });
                 });
 
@@ -704,8 +728,8 @@ impl eframe::App for PrismKeyApp {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([920.0, 595.0])
-            .with_min_inner_size([860.0, 565.0]),
+            .with_inner_size([920.0, 615.0])
+            .with_min_inner_size([860.0, 585.0]),
         ..Default::default()
     };
     eframe::run_native(

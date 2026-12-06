@@ -1,0 +1,183 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use windows::Win32::Devices::Display::{
+    DestroyPhysicalMonitor, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
+    GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
+};
+use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+
+#[derive(Clone, Debug)]
+pub struct MonitorItem {
+    pub name: String,
+    pub min: u32,
+    pub cur: u32,
+    pub max: u32,
+}
+
+struct SharedMonitors {
+    items: Vec<MonitorItem>,
+    pending_set: Option<(usize, u32)>,
+    need_rescan: bool,
+}
+
+pub struct MonitorController {
+    shared: Arc<Mutex<SharedMonitors>>,
+    running: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl MonitorController {
+    pub fn start() -> Self {
+        let shared = Arc::new(Mutex::new(SharedMonitors {
+            items: Vec::new(),
+            pending_set: None,
+            need_rescan: true,
+        }));
+        let running = Arc::new(AtomicBool::new(true));
+        let s_clone = Arc::clone(&shared);
+        let r_clone = Arc::clone(&running);
+
+        let thread = thread::spawn(move || {
+            let mut handles: Vec<PHYSICAL_MONITOR> = Vec::new();
+
+            while r_clone.load(Ordering::SeqCst) {
+                let (do_rescan, pending) = {
+                    let mut s = s_clone.lock().unwrap();
+                    let rs = std::mem::take(&mut s.need_rescan);
+                    let ps = s.pending_set.take();
+                    (rs, ps)
+                };
+
+                if do_rescan {
+                    for pm in handles.drain(..) {
+                        unsafe {
+                            let _ = DestroyPhysicalMonitor(pm.hPhysicalMonitor);
+                        }
+                    }
+                    let (new_handles, new_items) = enumerate_ddcci_monitors();
+                    handles = new_handles;
+                    s_clone.lock().unwrap().items = new_items;
+                }
+
+                if let Some((idx, val)) = pending {
+                    if let Some(pm) = handles.get(idx) {
+                        unsafe {
+                            let _ = SetMonitorBrightness(pm.hPhysicalMonitor, val);
+                        }
+                    }
+                }
+
+                thread::sleep(Duration::from_millis(40));
+            }
+
+            for pm in handles.drain(..) {
+                unsafe {
+                    let _ = DestroyPhysicalMonitor(pm.hPhysicalMonitor);
+                }
+            }
+        });
+
+        Self {
+            shared,
+            running,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn monitors(&self) -> Vec<MonitorItem> {
+        self.shared.lock().unwrap().items.clone()
+    }
+
+    pub fn set_brightness(&self, idx: usize, val: u32) {
+        let mut s = self.shared.lock().unwrap();
+        if let Some(item) = s.items.get_mut(idx) {
+            let clamped = val.clamp(item.min, item.max);
+            item.cur = clamped;
+            s.pending_set = Some((idx, clamped));
+        }
+    }
+
+    pub fn rescan(&self) {
+        self.shared.lock().unwrap().need_rescan = true;
+    }
+}
+
+impl Drop for MonitorController {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+unsafe extern "system" fn enum_proc(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let list = &mut *(lparam.0 as *mut Vec<HMONITOR>);
+    list.push(hmon);
+    BOOL(1)
+}
+
+fn enumerate_ddcci_monitors() -> (Vec<PHYSICAL_MONITOR>, Vec<MonitorItem>) {
+    let mut hmons: Vec<HMONITOR> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(enum_proc),
+            LPARAM(&mut hmons as *mut Vec<HMONITOR> as isize),
+        );
+    }
+
+    let mut handles = Vec::new();
+    let mut items = Vec::new();
+    for hmon in hmons {
+        let mut count = 0u32;
+        if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err()
+            || count == 0
+        {
+            continue;
+        }
+        let mut arr = vec![PHYSICAL_MONITOR::default(); count as usize];
+        if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut arr) }.is_err() {
+            continue;
+        }
+        for pm in arr {
+            let (mut mn, mut cur, mut mx) = (0u32, 0u32, 0u32);
+            let ok = unsafe {
+                GetMonitorBrightness(pm.hPhysicalMonitor, &mut mn, &mut cur, &mut mx) != 0
+            };
+            if ok && mx > mn {
+                let desc = pm.szPhysicalMonitorDescription;
+                let len = desc.iter().position(|&c| c == 0).unwrap_or(desc.len());
+                let raw_name = String::from_utf16_lossy(&desc[..len])
+                    .trim()
+                    .to_string();
+                let label = if raw_name.is_empty() || raw_name == "Generic PnP Monitor" {
+                    format!("HDMI Monitor {}", items.len() + 1)
+                } else {
+                    raw_name
+                };
+                handles.push(pm);
+                items.push(MonitorItem {
+                    name: label,
+                    min: mn,
+                    cur,
+                    max: mx,
+                });
+            } else {
+                unsafe {
+                    let _ = DestroyPhysicalMonitor(pm.hPhysicalMonitor);
+                }
+            }
+        }
+    }
+    (handles, items)
+}
