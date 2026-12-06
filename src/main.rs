@@ -22,13 +22,13 @@ use std::time::Duration;
 use tray::{TrayAction, TrayManager};
 use volume::VolumeController;
 
-const BG_DARK: Color32 = Color32::from_rgb(11, 14, 20);
-const CARD_BG: Color32 = Color32::from_rgb(19, 24, 35);
-const CARD_BORDER: Color32 = Color32::from_rgb(34, 42, 58);
-const ACCENT: Color32 = Color32::from_rgb(79, 140, 255);
-const ACCENT_PINK: Color32 = Color32::from_rgb(255, 56, 152);
-const ACCENT_CYAN: Color32 = Color32::from_rgb(0, 218, 255);
-const TEXT_MUTED: Color32 = Color32::from_rgb(138, 152, 178);
+const BG_DARK: Color32 = Color32::from_rgb(9, 9, 12);
+const CARD_BG: Color32 = Color32::from_rgba_premultiplied(18, 19, 25, 235);
+const CARD_BORDER: Color32 = Color32::from_rgb(38, 40, 52);
+const ACCENT: Color32 = Color32::from_rgb(108, 99, 255);
+const ACCENT_PINK: Color32 = Color32::from_rgb(244, 63, 130);
+const ACCENT_CYAN: Color32 = Color32::from_rgb(56, 189, 248);
+const TEXT_MUTED: Color32 = Color32::from_rgb(142, 149, 168);
 
 fn mode_label(m: &str) -> &'static str {
     match m {
@@ -92,19 +92,19 @@ fn configure_style(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG_DARK;
     visuals.window_fill = BG_DARK;
-    visuals.extreme_bg_color = Color32::from_rgb(14, 18, 27);
+    visuals.extreme_bg_color = Color32::from_rgb(13, 14, 19);
     visuals.widgets.noninteractive.bg_fill = CARD_BG;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, CARD_BORDER);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(28, 35, 50);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(28, 35, 50);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(44, 54, 74));
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(26, 28, 36);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(26, 28, 36);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(44, 47, 60));
     visuals.widgets.inactive.rounding = Rounding::same(6.0);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(38, 48, 68);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(36, 39, 52);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
     visuals.widgets.hovered.rounding = Rounding::same(6.0);
     visuals.widgets.active.bg_fill = ACCENT;
     visuals.widgets.active.rounding = Rounding::same(6.0);
-    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(79, 140, 255, 70);
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(108, 99, 255, 75);
     visuals.selection.stroke = Stroke::new(1.2_f32, ACCENT);
     ctx.set_visuals(visuals);
 
@@ -117,15 +117,15 @@ fn configure_style(ctx: &egui::Context) {
 fn card_frame() -> egui::Frame {
     egui::Frame::none()
         .fill(CARD_BG)
-        .stroke(Stroke::new(1.0_f32, CARD_BORDER))
-        .rounding(Rounding::same(10.0))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+        .rounding(Rounding::same(11.0))
         .inner_margin(Margin::symmetric(10.0, 8.0))
 }
 
 fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str>) {
     let resp = egui::Frame::none()
-        .fill(Color32::from_rgb(23, 29, 42))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(40, 49, 68)))
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
         .rounding(Rounding::same(11.0))
         .inner_margin(Margin::symmetric(8.0, 2.5))
         .show(ui, |ui| {
@@ -133,7 +133,7 @@ fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str
                 ui.spacing_mut().item_spacing.x = 5.0;
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(6.5), egui::Sense::hover());
                 ui.painter().circle_filled(r.center(), 3.2, dot);
-                ui.label(RichText::new(text).size(11.0).color(Color32::from_rgb(210, 220, 238)));
+                ui.label(RichText::new(text).size(11.0).color(Color32::from_rgb(225, 228, 238)));
             });
         })
         .response;
@@ -378,6 +378,24 @@ impl eframe::App for PrismKeyApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_DARK).inner_margin(Margin::same(11.0)))
             .show(ctx, |ui| {
+                // Subtle atmospheric studio ambient aura behind smoked-glass cards
+                let bg_rect = ui.max_rect();
+                let bg_p = ui.painter();
+                bg_p.circle_filled(
+                    egui::pos2(bg_rect.min.x + 160.0, bg_rect.min.y + 40.0),
+                    280.0,
+                    Color32::from_rgba_unmultiplied(108, 99, 255, 11),
+                );
+                bg_p.circle_filled(
+                    egui::pos2(bg_rect.max.x - 140.0, bg_rect.max.y - 60.0),
+                    260.0,
+                    Color32::from_rgba_unmultiplied(56, 189, 248, 9),
+                );
+                bg_p.circle_filled(
+                    egui::pos2(bg_rect.center().x, bg_rect.min.y + 130.0),
+                    240.0,
+                    Color32::from_rgba_unmultiplied(244, 63, 130, 6),
+                );
                 // =============================================================
                 // 1. Compact Single-Row Header Bar
                 // =============================================================
@@ -440,19 +458,19 @@ impl eframe::App for PrismKeyApp {
                     );
                     let painter = ui.painter();
 
-                    // Sleek anodized aluminum keyboard case + recessed switch plate
+                    // Sleek anodized carbon-gunmetal keyboard case + pitch-black switch plate
                     painter.rect(
                         rect,
                         13.0,
-                        Color32::from_rgb(18, 22, 32),
-                        Stroke::new(1.4_f32, Color32::from_rgb(52, 62, 84)),
+                        Color32::from_rgb(17, 18, 24),
+                        Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
                     );
                     let plate = rect.shrink(6.0);
                     painter.rect(
                         plate,
                         8.0,
-                        Color32::from_rgb(9, 12, 18),
-                        Stroke::new(1.0_f32, Color32::from_rgb(28, 34, 48)),
+                        Color32::from_rgb(7, 8, 11),
+                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
                     );
 
                     // Subtle side-light accent strips on left & right chassis edges
