@@ -150,8 +150,8 @@ impl PrismKeyApp {
     fn new() -> Self {
         let cfg = load_config();
         let engine = MusicRgbEngine::start(cfg);
-        let tray = TrayManager::start();
         let monitors = MonitorController::start();
+        let tray = TrayManager::start(monitors.adjuster());
         Self { engine, tray, monitors }
     }
 }
@@ -705,7 +705,7 @@ impl eframe::App for PrismKeyApp {
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         RichText::new(
-                            "Hotkeys:  Ctrl+Alt+Left/Right Effect  |  Ctrl+Alt+T Theme  |  Ctrl+Alt+Up/Down Brightness  |  Ctrl+Alt+P Pause",
+                            "Hotkeys:  Ctrl+Alt+Left/Right Effect  |  Ctrl+Alt+T Theme  |  Ctrl+Alt+Up/Down KB Bright  |  Fn+F1/F2 HDMI Bright  |  Ctrl+Alt+P Pause",
                         )
                         .size(11.0)
                         .color(TEXT_MUTED),

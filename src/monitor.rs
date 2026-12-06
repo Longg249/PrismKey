@@ -103,6 +103,20 @@ impl MonitorController {
     pub fn rescan(&self) {
         self.shared.lock().unwrap().need_rescan = true;
     }
+
+    pub fn adjuster(&self) -> Arc<dyn Fn(i32) + Send + Sync> {
+        let shared = Arc::clone(&self.shared);
+        Arc::new(move |delta: i32| {
+            let mut s = shared.lock().unwrap();
+            if let Some(item) = s.items.get_mut(0) {
+                let next = (item.cur as i32 + delta).clamp(item.min as i32, item.max as i32) as u32;
+                if next != item.cur {
+                    item.cur = next;
+                    s.pending_set = Some((0, next));
+                }
+            }
+        })
+    }
 }
 
 impl Drop for MonitorController {

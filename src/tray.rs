@@ -7,6 +7,10 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::{
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
+    RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEHID,
+};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
@@ -15,8 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostThreadMessageW,
     RegisterClassW, SetForegroundWindow, ShowWindow, TrackPopupMenu, CW_USEDEFAULT, HMENU,
     IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, WM_APP, WM_CLOSE, WM_COMMAND, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_QUIT,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_OVERLAPPED,
+    TPM_LEFTALIGN, WM_APP, WM_CLOSE, WM_COMMAND, WM_INPUT, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_QUIT, WM_RBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_OVERLAPPED,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -35,6 +39,7 @@ pub enum TrayAction {
 
 static TRAY_ACTIONS: Mutex<Option<Arc<Mutex<Vec<TrayAction>>>>> = Mutex::new(None);
 static FORCE_QUIT_FLAG: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+static HDMI_ADJUSTER: Mutex<Option<Arc<dyn Fn(i32) + Send + Sync>>> = Mutex::new(None);
 
 fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -67,6 +72,10 @@ unsafe extern "system" fn tray_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_INPUT => {
+            handle_consumer_raw_input(HRAWINPUT(lparam.0 as *mut _));
+            LRESULT(0)
+        }
         WM_TRAY => {
             let ev = lparam.0 as u32;
             if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
@@ -107,6 +116,55 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
+unsafe fn handle_consumer_raw_input(hraw: HRAWINPUT) {
+    let hdr_size = std::mem::size_of::<RAWINPUTHEADER>() as u32;
+    let mut size = 0u32;
+    if GetRawInputData(hraw, RID_INPUT, None, &mut size, hdr_size) != 0 || size == 0 || size > 256 {
+        return;
+    }
+    let mut buf = vec![0u8; size as usize];
+    if GetRawInputData(
+        hraw,
+        RID_INPUT,
+        Some(buf.as_mut_ptr() as *mut _),
+        &mut size,
+        hdr_size,
+    ) == u32::MAX
+    {
+        return;
+    }
+    let raw = &*(buf.as_ptr() as *const RAWINPUT);
+    if raw.header.dwType != RIM_TYPEHID.0 {
+        return;
+    }
+    let hid_count = raw.data.hid.dwCount as usize;
+    let hid_size = raw.data.hid.dwSizeHid as usize;
+    if hid_count == 0 || hid_size < 2 {
+        return;
+    }
+    let data_off = std::mem::size_of::<RAWINPUTHEADER>() + 8; // dwSizeHid (4) + dwCount (4)
+    if data_off + hid_size > buf.len() {
+        return;
+    }
+    let report = &buf[data_off..data_off + hid_size];
+    // Standard 3-byte HID Consumer Control report: [ReportID, UsageLo, UsageHi]
+    let usage = if report.len() >= 3 {
+        u16::from_le_bytes([report[1], report[2]])
+    } else {
+        u16::from_le_bytes([report[0], report[1]])
+    };
+    let delta = match usage {
+        0x006F => Some(5),  // Display Brightness Increment (Fn+F2)
+        0x0070 => Some(-5), // Display Brightness Decrement (Fn+F1)
+        _ => None,
+    };
+    if let Some(d) = delta {
+        if let Some(cb) = HDMI_ADJUSTER.lock().unwrap().as_ref() {
+            cb(d);
+        }
+    }
+}
+
 unsafe fn show_context_menu(hwnd: HWND) {
     let Ok(menu): Result<HMENU, _> = CreatePopupMenu() else {
         return;
@@ -137,11 +195,12 @@ pub struct TrayManager {
 }
 
 impl TrayManager {
-    pub fn start() -> Self {
+    pub fn start(hdmi_adjuster: Arc<dyn Fn(i32) + Send + Sync>) -> Self {
         let actions = Arc::new(Mutex::new(Vec::new()));
         let force_quit = Arc::new(AtomicBool::new(false));
         *TRAY_ACTIONS.lock().unwrap() = Some(Arc::clone(&actions));
         *FORCE_QUIT_FLAG.lock().unwrap() = Some(Arc::clone(&force_quit));
+        *HDMI_ADJUSTER.lock().unwrap() = Some(hdmi_adjuster);
 
         let tid = Arc::new(Mutex::new(0u32));
         let tid_clone = Arc::clone(&tid);
@@ -189,6 +248,15 @@ impl TrayManager {
             nid.szTip[..n].copy_from_slice(&tip[..n]);
 
             let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+
+            // Register Raw Input sink for HID Consumer Control (Brightness Up/Down keys Fn+F1/F2)
+            let rid = RAWINPUTDEVICE {
+                usUsagePage: 0x000C,
+                usUsage: 0x0001,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: hwnd,
+            };
+            let _ = RegisterRawInputDevices(&[rid], std::mem::size_of::<RAWINPUTDEVICE>() as u32);
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
