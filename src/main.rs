@@ -23,7 +23,7 @@ use tray::{TrayAction, TrayManager};
 use volume::VolumeController;
 
 const BG_DARK: Color32 = Color32::from_rgb(9, 9, 12);
-const CARD_BG: Color32 = Color32::from_rgba_premultiplied(18, 19, 25, 235);
+const CARD_BG: Color32 = Color32::from_rgb(17, 18, 24);
 const CARD_BORDER: Color32 = Color32::from_rgb(38, 40, 52);
 const ACCENT: Color32 = Color32::from_rgb(108, 99, 255);
 const ACCENT_PINK: Color32 = Color32::from_rgb(244, 63, 130);
@@ -378,24 +378,6 @@ impl eframe::App for PrismKeyApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_DARK).inner_margin(Margin::same(11.0)))
             .show(ctx, |ui| {
-                // Subtle atmospheric studio ambient aura behind smoked-glass cards
-                let bg_rect = ui.max_rect();
-                let bg_p = ui.painter();
-                bg_p.circle_filled(
-                    egui::pos2(bg_rect.min.x + 160.0, bg_rect.min.y + 40.0),
-                    280.0,
-                    Color32::from_rgba_unmultiplied(108, 99, 255, 11),
-                );
-                bg_p.circle_filled(
-                    egui::pos2(bg_rect.max.x - 140.0, bg_rect.max.y - 60.0),
-                    260.0,
-                    Color32::from_rgba_unmultiplied(56, 189, 248, 9),
-                );
-                bg_p.circle_filled(
-                    egui::pos2(bg_rect.center().x, bg_rect.min.y + 130.0),
-                    240.0,
-                    Color32::from_rgba_unmultiplied(244, 63, 130, 6),
-                );
                 // =============================================================
                 // 1. Compact Single-Row Header Bar
                 // =============================================================
