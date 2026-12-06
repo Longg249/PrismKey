@@ -297,6 +297,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
                 cfg.custom_color,
                 cfg.brightness,
                 cfg.speed,
+                cfg.pure_black_bg,
                 &af,
                 dt,
                 amb_buf.as_deref(),

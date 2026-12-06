@@ -692,6 +692,9 @@ impl eframe::App for PrismKeyApp {
                         if ui.checkbox(&mut s.cfg.sys_monitor_frow, RichText::new("F-Row CPU (F1-6) / RAM (F7-12)").size(11.5)).changed() {
                             changed = true;
                         }
+                        if ui.checkbox(&mut s.cfg.pure_black_bg, RichText::new("Pure Black BG (No Backlight)").size(11.5)).changed() {
+                            changed = true;
+                        }
                         if ui.checkbox(&mut s.cfg.multi_openrgb_sync, RichText::new("Multi-Device OpenRGB Sync").size(11.5)).changed() {
                             s.reload_multi = true;
                             changed = true;

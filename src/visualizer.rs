@@ -223,7 +223,7 @@ impl Visualizer {
                 is_beat: false,
                 silence_sec: 0.0,
             };
-            return self.render(m, theme, custom_rgb, brightness, speed, &synthetic, dt, ambilight);
+            return self.render(m, theme, custom_rgb, brightness, speed, false, &synthetic, dt, ambilight);
         }
 
         self.phase += sdt * 1.4;
@@ -342,6 +342,7 @@ impl Visualizer {
         custom_rgb: [u8; 3],
         brightness: f32,
         speed: f32,
+        pure_black_bg: bool,
         audio: &AudioFrame,
         dt: f32,
         ambilight: Option<&[[f32; 3]]>,
@@ -397,16 +398,16 @@ impl Visualizer {
         let max_r = cols.max(rows) as f32;
         self.ripples.retain(|rp| rp.radius < max_r && rp.strength > 0.05);
 
+        let bg_mul = if pure_black_bg { 0.0_f32 } else { 1.0_f32 };
         let set_key = |g: &mut Grid, c: usize, r: usize, rr: f32, gg: f32, bb: f32| {
-            g.set(
-                c,
-                r,
-                [
-                    ((rr * brightness).clamp(0.0, 1.0) * 255.0) as u8,
-                    ((gg * brightness).clamp(0.0, 1.0) * 255.0) as u8,
-                    ((bb * brightness).clamp(0.0, 1.0) * 255.0) as u8,
-                ],
-            );
+            let rv = (rr * brightness).clamp(0.0, 1.0);
+            let gv = (gg * brightness).clamp(0.0, 1.0);
+            let bv = (bb * brightness).clamp(0.0, 1.0);
+            if pure_black_bg && rv < 0.04 && gv < 0.04 && bv < 0.04 {
+                g.set(c, r, [0, 0, 0]);
+                return;
+            }
+            g.set(c, r, [(rv * 255.0) as u8, (gv * 255.0) as u8, (bv * 255.0) as u8]);
         };
 
         let band_at = |c: usize| -> f32 {
@@ -442,7 +443,7 @@ impl Visualizer {
                         } else if r == peak_row && pk > 0.12 {
                             set_key(&mut grid, c, r, 0.85, 0.85, 0.95);
                         } else {
-                            set_key(&mut grid, c, r, col_rgb[0] * 0.03, col_rgb[1] * 0.03, col_rgb[2] * 0.03);
+                            set_key(&mut grid, c, r, col_rgb[0] * 0.03 * bg_mul, col_rgb[1] * 0.03 * bg_mul, col_rgb[2] * 0.03 * bg_mul);
                         }
                     }
                 }
@@ -478,14 +479,14 @@ impl Visualizer {
                         for r in 0..rows {
                             let dm = (r as f32 - cy).abs() * 2.0;
                             let fill = (bv * (rows as f32 - 0.2) - dm + 1.0).clamp(0.0, 1.0);
-                            let v = 0.04 + 0.96 * fill;
+                            let v = 0.04 * bg_mul + (1.0 - 0.04 * bg_mul) * fill;
                             set_key(&mut grid, c, r, col_rgb[0] * v, col_rgb[1] * v, col_rgb[2] * v);
                         }
                     }
                 }
             }
             "wave" => {
-                let energy = (0.18 + audio.bass * 0.85 + audio.mid * 0.35 + self.beat_flash * 0.25).min(1.0);
+                let energy = (0.18 * bg_mul + audio.bass * 0.85 + audio.mid * 0.35 + self.beat_flash * 0.25).min(1.0);
                 for c in 0..cols {
                     let cb = band_at(c);
                     for r in 0..rows {
@@ -512,7 +513,7 @@ impl Visualizer {
                             );
                         } else {
                             let col_rgb = theme_color(theme, t, self.hue_shift, custom_rgb);
-                            let lvl = (0.06 + audio.bass * 0.75 + audio.mid * 0.35 + self.beat_flash * 0.3).min(1.0);
+                            let lvl = (0.06 * bg_mul + audio.bass * 0.75 + audio.mid * 0.35 + self.beat_flash * 0.3).min(1.0);
                             set_key(&mut grid, c, r, col_rgb[0] * lvl, col_rgb[1] * lvl, col_rgb[2] * lvl);
                         }
                     }
@@ -691,7 +692,7 @@ impl Visualizer {
                         } else if c == pk_col && self.vu_peak > 0.08 {
                             set_key(&mut grid, c, r, 1.0, 1.0, 1.0);
                         } else {
-                            set_key(&mut grid, c, r, cr[0] * 0.03, cr[1] * 0.03, cr[2] * 0.03);
+                            set_key(&mut grid, c, r, cr[0] * 0.03 * bg_mul, cr[1] * 0.03 * bg_mul, cr[2] * 0.03 * bg_mul);
                         }
                     }
                 }
@@ -736,7 +737,7 @@ impl Visualizer {
                 }
                 self.bursts.retain(|b| b.strength > 0.05 && b.radius < 9.0);
                 for c in 0..cols {
-                    let bg = band_at(c) * 0.14;
+                    let bg = band_at(c) * 0.14 * bg_mul;
                     let br = theme_color(theme, c as f32 / c_div, self.hue_shift, custom_rgb);
                     for r in 0..rows {
                         let (mut ra, mut ga, mut ba) = (br[0] * bg, br[1] * bg, br[2] * bg);
@@ -804,7 +805,7 @@ impl Visualizer {
                     for r in 0..rows {
                         let v = self.waterfall_buf[c * rows + r];
                         let cr = theme_color(theme, (c as f32 / c_div * 0.7 + v * 0.3).rem_euclid(1.0), self.hue_shift, custom_rgb);
-                        let inten = if v > 0.05 { 0.15 + 0.85 * v } else { 0.02 };
+                        let inten = if v > 0.05 { 0.15 + 0.85 * v } else { 0.02 * bg_mul };
                         set_key(&mut grid, c, r, cr[0] * inten, cr[1] * inten, cr[2] * inten);
                     }
                 }
@@ -823,7 +824,7 @@ impl Visualizer {
                 } else {
                     theme_color(theme, 0.85, self.hue_shift, custom_rgb)
                 };
-                let energy = (0.35 + audio.bass * 0.5 + audio.mid * 0.3 + self.beat_flash * 0.3).min(1.0);
+                let energy = (0.35 * bg_mul + audio.bass * 0.55 + audio.mid * 0.35 + self.beat_flash * 0.3).min(1.0);
                 for c in 0..cols {
                     let dist = (c as f32 - self.clash_x).abs();
                     let spark = (-dist * dist / (1.0 + self.beat_flash * 1.2)).exp();
@@ -840,7 +841,7 @@ impl Visualizer {
             "vortex" => {
                 // Spinning galaxy spiral from center
                 let spin = self.phase * 1.4;
-                let energy = (0.28 + audio.bass * 0.75 + audio.mid * 0.35 + self.beat_flash * 0.25).min(1.0);
+                let energy = (0.28 * bg_mul + audio.bass * 0.75 + audio.mid * 0.35 + self.beat_flash * 0.25).min(1.0);
                 for c in 0..cols {
                     for r in 0..rows {
                         let dx = (c as f32 - cx) * 0.75;
@@ -877,7 +878,7 @@ impl Visualizer {
                 for c in 0..cols {
                     for r in 0..rows {
                         let bolt = self.lightning_grid[c * rows + r];
-                        let cloud = 0.08 + 0.12 * (0.5 + 0.5 * (c as f32 * 0.4 + self.phase * 0.4).sin());
+                        let cloud = (0.08 + 0.12 * (0.5 + 0.5 * (c as f32 * 0.4 + self.phase * 0.4).sin())) * bg_mul;
                         let cr = if theme == "rainbow" {
                             [0.45, 0.75, 1.0]
                         } else {
@@ -911,7 +912,7 @@ impl Visualizer {
                     for r in 0..rows {
                         let d = (r as f32 - self.ball_y[c]).abs();
                         let glow = (-d * d / 0.55).exp();
-                        let floor_dim = if r == rows - 1 { 0.06 } else { 0.0 };
+                        let floor_dim = if r == rows - 1 { 0.06 * bg_mul } else { 0.0 };
                         let v = (glow + floor_dim).min(1.0);
                         set_key(&mut grid, c, r, cr[0] * v, cr[1] * v, cr[2] * v);
                     }

@@ -92,6 +92,7 @@ pub struct AppConfig {
 
     pub typing_ripple: bool,
     pub sys_monitor_frow: bool,
+    pub pure_black_bg: bool,
     pub use_mic: bool,
 
     // Aula Wired Side Light (bytes 18..24 of 0x84 config block)
@@ -123,6 +124,7 @@ impl Default for AppConfig {
             idle_timeout_sec: 5.0,
             typing_ripple: false,
             sys_monitor_frow: false,
+            pure_black_bg: true,
             use_mic: false,
             side_mode: 1,
             side_speed: 2,
