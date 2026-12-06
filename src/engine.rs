@@ -122,6 +122,15 @@ impl Drop for MusicRgbEngine {
     }
 }
 
+fn short_driver_label(driver: &dyn KeyboardDriver) -> String {
+    match driver.id() {
+        "aula-wired" => format!("USB Wired ({}x{})", driver.cols(), driver.rows()),
+        "aula-24g" => format!("2.4G Wireless ({}x{})", driver.cols(), driver.rows()),
+        "openrgb" => format!("OpenRGB ({}x{})", driver.cols(), driver.rows()),
+        _ => "Preview".into(),
+    }
+}
+
 fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
     let init_cfg = state.lock().unwrap().cfg.clone();
     let mut driver: Box<dyn KeyboardDriver> =
@@ -141,7 +150,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
 
     {
         let mut s = state.lock().unwrap();
-        s.driver_status = format!("{}: {} ({}x{})", driver.id(), driver.display_name(), driver.cols(), driver.rows());
+        s.driver_status = short_driver_label(driver.as_ref());
         s.multi_active = secondary.is_some();
         s.grid = Grid::new(driver.cols(), driver.rows());
     }
@@ -176,7 +185,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
             vis.resize(driver.cols(), driver.rows());
             ambilight.resize(driver.cols(), driver.rows());
             let mut s = state.lock().unwrap();
-            s.driver_status = format!("{}: {} ({}x{})", driver.id(), driver.display_name(), driver.cols(), driver.rows());
+            s.driver_status = short_driver_label(driver.as_ref());
         }
 
         if r_mul || r_drv {
@@ -206,7 +215,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
                 vis.resize(driver.cols(), driver.rows());
                 ambilight.resize(driver.cols(), driver.rows());
                 let mut s = state.lock().unwrap();
-                s.driver_status = format!("{}: {} ({}x{})", driver.id(), driver.display_name(), driver.cols(), driver.rows());
+                s.driver_status = short_driver_label(driver.as_ref());
             }
         }
 
@@ -312,7 +321,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
                 vis.resize(driver.cols(), driver.rows());
                 ambilight.resize(driver.cols(), driver.rows());
                 let mut s = state.lock().unwrap();
-                s.driver_status = format!("{}: {} ({}x{})", driver.id(), driver.display_name(), driver.cols(), driver.rows());
+                s.driver_status = short_driver_label(driver.as_ref());
             }
         } else {
             fail_streak = 0;

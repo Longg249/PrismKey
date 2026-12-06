@@ -309,9 +309,9 @@ fn run_wasapi_session(
         if let Ok(mut s) = shared.lock() {
             s.sample_rate = sr;
             s.device_name = if use_mic {
-                format!("WASAPI Microphone ({sr} Hz)")
+                format!("Mic ({sr} Hz)")
             } else {
-                format!("WASAPI System Audio ({sr} Hz)")
+                format!("System Audio ({sr} Hz)")
             };
         }
 
