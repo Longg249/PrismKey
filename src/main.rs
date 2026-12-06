@@ -142,6 +142,172 @@ fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str
     }
 }
 
+struct KeyCapDef {
+    label: &'static str,
+    col: usize,
+    row: usize,
+    x: f32,
+    w: f32,
+    is_knob: bool,
+}
+
+// Exact physical 75% layout mapped 1:1 to hardware 0x83 LED matrix (cols 0..15, rows 0..5)
+const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
+    // Row 0: Esc, F1-F12, Rotary Knob (16.0u)
+    KeyCapDef { label: "Esc", col: 0, row: 0, x: 0.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F1", col: 2, row: 0, x: 1.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F2", col: 3, row: 0, x: 2.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F3", col: 4, row: 0, x: 3.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F4", col: 5, row: 0, x: 4.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F5", col: 6, row: 0, x: 5.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F6", col: 7, row: 0, x: 6.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F7", col: 8, row: 0, x: 7.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F8", col: 9, row: 0, x: 8.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F9", col: 10, row: 0, x: 10.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F10", col: 11, row: 0, x: 11.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F11", col: 12, row: 0, x: 12.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F12", col: 13, row: 0, x: 13.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "VOL", col: 15, row: 0, x: 15.0, w: 1.0, is_knob: true },
+    // Row 1: Number row (16.0u)
+    KeyCapDef { label: "`", col: 0, row: 1, x: 0.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "1", col: 1, row: 1, x: 1.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "2", col: 2, row: 1, x: 2.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "3", col: 3, row: 1, x: 3.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "4", col: 4, row: 1, x: 4.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "5", col: 5, row: 1, x: 5.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "6", col: 6, row: 1, x: 6.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "7", col: 7, row: 1, x: 7.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "8", col: 8, row: 1, x: 8.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "9", col: 9, row: 1, x: 9.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "0", col: 10, row: 1, x: 10.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "-", col: 11, row: 1, x: 11.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "=", col: 12, row: 1, x: 12.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "Bksp", col: 13, row: 1, x: 13.0, w: 2.0, is_knob: false },
+    KeyCapDef { label: "Del", col: 15, row: 1, x: 15.0, w: 1.0, is_knob: false },
+    // Row 2: QWERTY (16.0u)
+    KeyCapDef { label: "Tab", col: 0, row: 2, x: 0.0, w: 1.5, is_knob: false },
+    KeyCapDef { label: "Q", col: 1, row: 2, x: 1.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "W", col: 2, row: 2, x: 2.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "E", col: 3, row: 2, x: 3.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "R", col: 4, row: 2, x: 4.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "T", col: 5, row: 2, x: 5.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "Y", col: 6, row: 2, x: 6.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "U", col: 7, row: 2, x: 7.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "I", col: 8, row: 2, x: 8.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "O", col: 9, row: 2, x: 9.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "P", col: 10, row: 2, x: 10.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "[", col: 11, row: 2, x: 11.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "]", col: 12, row: 2, x: 12.5, w: 1.0, is_knob: false },
+    KeyCapDef { label: "\\", col: 13, row: 2, x: 13.5, w: 1.5, is_knob: false },
+    KeyCapDef { label: "End", col: 15, row: 2, x: 15.0, w: 1.0, is_knob: false },
+    // Row 3: Home row (16.0u)
+    KeyCapDef { label: "Caps", col: 0, row: 3, x: 0.0, w: 1.75, is_knob: false },
+    KeyCapDef { label: "A", col: 1, row: 3, x: 1.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "S", col: 2, row: 3, x: 2.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "D", col: 3, row: 3, x: 3.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "F", col: 4, row: 3, x: 4.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "G", col: 5, row: 3, x: 5.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "H", col: 6, row: 3, x: 6.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "J", col: 7, row: 3, x: 7.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "K", col: 8, row: 3, x: 8.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "L", col: 9, row: 3, x: 9.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: ";", col: 10, row: 3, x: 10.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "'", col: 11, row: 3, x: 11.75, w: 1.0, is_knob: false },
+    KeyCapDef { label: "Enter", col: 13, row: 3, x: 12.75, w: 2.25, is_knob: false },
+    KeyCapDef { label: "PgUp", col: 15, row: 3, x: 15.0, w: 1.0, is_knob: false },
+    // Row 4: Shift row (16.0u)
+    KeyCapDef { label: "Shift", col: 0, row: 4, x: 0.0, w: 2.25, is_knob: false },
+    KeyCapDef { label: "Z", col: 1, row: 4, x: 2.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "X", col: 2, row: 4, x: 3.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "C", col: 3, row: 4, x: 4.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "V", col: 4, row: 4, x: 5.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "B", col: 5, row: 4, x: 6.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "N", col: 6, row: 4, x: 7.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "M", col: 7, row: 4, x: 8.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: ",", col: 8, row: 4, x: 9.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: ".", col: 9, row: 4, x: 10.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "/", col: 10, row: 4, x: 11.25, w: 1.0, is_knob: false },
+    KeyCapDef { label: "Shift", col: 13, row: 4, x: 12.25, w: 1.75, is_knob: false },
+    KeyCapDef { label: "^", col: 14, row: 4, x: 14.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "PgDn", col: 15, row: 4, x: 15.0, w: 1.0, is_knob: false },
+    // Row 5: Bottom row (16.0u)
+    KeyCapDef { label: "Ctrl", col: 0, row: 5, x: 0.0, w: 1.25, is_knob: false },
+    KeyCapDef { label: "Win", col: 1, row: 5, x: 1.25, w: 1.25, is_knob: false },
+    KeyCapDef { label: "Alt", col: 2, row: 5, x: 2.5, w: 1.25, is_knob: false },
+    KeyCapDef { label: "Space", col: 5, row: 5, x: 3.75, w: 6.25, is_knob: false },
+    KeyCapDef { label: "Alt", col: 8, row: 5, x: 10.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "Fn", col: 9, row: 5, x: 11.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "Ctrl", col: 10, row: 5, x: 12.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "<", col: 13, row: 5, x: 13.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: "v", col: 14, row: 5, x: 14.0, w: 1.0, is_knob: false },
+    KeyCapDef { label: ">", col: 15, row: 5, x: 15.0, w: 1.0, is_knob: false },
+];
+
+fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], label: Option<&str>, is_knob: bool) {
+    let lum = (rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16) / 3;
+    let is_lit = lum > 6;
+
+    if is_knob {
+        let c = kr.center();
+        let rad = (kr.width().min(kr.height()) * 0.46).max(5.0);
+        painter.circle(
+            c,
+            rad,
+            Color32::from_rgb(26, 30, 40),
+            Stroke::new(1.5_f32, Color32::from_rgb(70, 82, 105)),
+        );
+        painter.circle_filled(c, rad * 0.45, Color32::from_rgb(16, 19, 27));
+        return;
+    }
+
+    if is_lit {
+        let alpha = ((lum as f32 / 255.0) * 65.0).clamp(15.0, 65.0) as u8;
+        painter.rect_filled(
+            kr.expand(1.8),
+            5.5,
+            Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], alpha),
+        );
+    }
+
+    let fill = if is_lit {
+        Color32::from_rgb(
+            (18 + (rgb[0] as u16 * 237 / 255)) as u8,
+            (21 + (rgb[1] as u16 * 234 / 255)) as u8,
+            (29 + (rgb[2] as u16 * 226 / 255)) as u8,
+        )
+    } else {
+        Color32::from_rgb(19, 22, 31)
+    };
+    let border = if is_lit {
+        Color32::from_rgba_unmultiplied(
+            rgb[0].saturating_add(40),
+            rgb[1].saturating_add(40),
+            rgb[2].saturating_add(40),
+            190,
+        )
+    } else {
+        Color32::from_rgb(36, 42, 56)
+    };
+    painter.rect(kr, 4.0, fill, Stroke::new(1.0_f32, border));
+
+    if let Some(txt) = label {
+        let txt_col = if lum > 145 {
+            Color32::from_rgb(15, 18, 25)
+        } else if is_lit {
+            Color32::from_rgba_unmultiplied(245, 248, 255, 225)
+        } else {
+            Color32::from_rgb(76, 86, 108)
+        };
+        painter.text(
+            kr.center(),
+            egui::Align2::CENTER_CENTER,
+            txt,
+            egui::FontId::proportional(if txt.len() > 2 { 8.5 } else { 9.5 }),
+            txt_col,
+        );
+    }
+}
+
 struct PrismKeyApp {
     engine: MusicRgbEngine,
     tray: TrayManager,
@@ -268,38 +434,35 @@ impl eframe::App for PrismKeyApp {
                     let cols = s.grid.cols;
                     let rows = s.grid.rows;
                     let pad = 10.0;
-                    let gap = 4.5;
-                    let cw = ((rect.width() - pad * 2.0 - gap * (cols - 1) as f32) / cols as f32).max(6.0);
-                    let ch = ((rect.height() - pad * 2.0 - gap * (rows - 1) as f32) / rows as f32).max(6.0);
+                    let gap = 3.5;
 
-                    for c in 0..cols {
-                        for r in 0..rows {
-                            let rgb = s.grid.get(c, r);
-                            let x = rect.min.x + pad + c as f32 * (cw + gap);
-                            let y = rect.min.y + pad + r as f32 * (ch + gap);
-                            let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(cw, ch));
+                    if cols == 16 && rows == 6 {
+                        // Authentic 1:1 physical 75% keyboard layout matching hardware LED indices
+                        let inner_w = (rect.width() - pad * 2.0).max(100.0);
+                        let inner_h = (rect.height() - pad * 2.0).max(60.0);
+                        let unit_w = inner_w / 16.0;
+                        let row_h = (inner_h - gap * 5.0) / 6.0;
 
-                            let lum = (rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16) / 3;
-                            if lum > 24 {
-                                painter.rect_filled(
-                                    kr.expand(2.0),
-                                    6.0,
-                                    Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], 42),
-                                );
+                        for k in PHYSICAL_75_KEYS {
+                            let x = rect.min.x + pad + k.x * unit_w + gap * 0.5;
+                            let y = rect.min.y + pad + k.row as f32 * (row_h + gap);
+                            let w = (k.w * unit_w - gap).max(6.0);
+                            let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, row_h));
+                            let rgb = s.grid.get(k.col, k.row);
+                            draw_keycap(painter, kr, rgb, Some(k.label), k.is_knob);
+                        }
+                    } else {
+                        // Dynamic grid fallback for TKL / Full-size / OpenRGB layouts
+                        let cw = ((rect.width() - pad * 2.0 - gap * (cols - 1) as f32) / cols as f32).max(6.0);
+                        let ch = ((rect.height() - pad * 2.0 - gap * (rows - 1) as f32) / rows as f32).max(6.0);
+                        for c in 0..cols {
+                            for r in 0..rows {
+                                let rgb = s.grid.get(c, r);
+                                let x = rect.min.x + pad + c as f32 * (cw + gap);
+                                let y = rect.min.y + pad + r as f32 * (ch + gap);
+                                let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(cw, ch));
+                                draw_keycap(painter, kr, rgb, None, false);
                             }
-
-                            let fill = Color32::from_rgb(
-                                rgb[0].max(22),
-                                rgb[1].max(26),
-                                rgb[2].max(36),
-                            );
-                            let border = Color32::from_rgba_unmultiplied(
-                                rgb[0].saturating_add(45),
-                                rgb[1].saturating_add(45),
-                                rgb[2].saturating_add(45),
-                                175,
-                            );
-                            painter.rect(kr, 4.5, fill, Stroke::new(1.0_f32, border));
                         }
                     }
 
