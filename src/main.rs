@@ -488,12 +488,29 @@ impl eframe::App for PrismKeyApp {
                 ui.columns(3, |cols_ui| {
                     // Column 1: Tuning & Audio
                     card_frame().show(&mut cols_ui[0], |ui| {
-                        ui.label(RichText::new("TUNING & AUDIO").size(10.5).strong().color(TEXT_MUTED));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("TUNING & AUDIO").size(10.5).strong().color(TEXT_MUTED));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let reset_all = egui::Button::new(
+                                    RichText::new("Reset").size(10.5).color(TEXT_MUTED),
+                                )
+                                .fill(Color32::from_rgb(26, 33, 48))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(40, 49, 68)))
+                                .rounding(Rounding::same(5.0));
+                                if ui.add(reset_all).on_hover_text("Reset all tuning sliders to default").clicked() {
+                                    s.cfg.brightness = 0.85;
+                                    s.cfg.sensitivity = 1.15;
+                                    s.cfg.speed = 1.0;
+                                    s.cfg.smoothing = 0.65;
+                                    changed = true;
+                                }
+                            });
+                        });
                         ui.add_space(4.0);
 
                         egui::Grid::new("tuning_grid")
                             .num_columns(2)
-                            .spacing([8.0, 5.0])
+                            .spacing([6.0, 5.0])
                             .show(ui, |ui| {
                                 ui.label(RichText::new(format!("Bright {}%", (s.cfg.brightness * 100.0) as i32)).size(11.5));
                                 if ui.add(egui::Slider::new(&mut s.cfg.brightness, 0.1..=1.0).show_value(false)).changed() {
@@ -502,15 +519,29 @@ impl eframe::App for PrismKeyApp {
                                 ui.end_row();
 
                                 ui.label(RichText::new(format!("Sens {:.2}x", s.cfg.sensitivity)).size(11.5));
-                                if ui.add(egui::Slider::new(&mut s.cfg.sensitivity, 0.2..=3.5).show_value(false)).changed() {
-                                    changed = true;
-                                }
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    if ui.add(egui::Slider::new(&mut s.cfg.sensitivity, 0.2..=3.5).show_value(false)).changed() {
+                                        changed = true;
+                                    }
+                                    if ui.small_button("Def").on_hover_text("Default: 1.15x").clicked() {
+                                        s.cfg.sensitivity = 1.15;
+                                        changed = true;
+                                    }
+                                });
                                 ui.end_row();
 
                                 ui.label(RichText::new(format!("Speed {:.2}x", s.cfg.speed)).size(11.5));
-                                if ui.add(egui::Slider::new(&mut s.cfg.speed, 0.25..=2.5).show_value(false)).changed() {
-                                    changed = true;
-                                }
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    if ui.add(egui::Slider::new(&mut s.cfg.speed, 0.25..=2.5).show_value(false)).changed() {
+                                        changed = true;
+                                    }
+                                    if ui.small_button("Def").on_hover_text("Default: 1.00x").clicked() {
+                                        s.cfg.speed = 1.0;
+                                        changed = true;
+                                    }
+                                });
                                 ui.end_row();
 
                                 ui.label(RichText::new(format!("Smooth {}%", (s.cfg.smoothing * 100.0) as i32)).size(11.5));
