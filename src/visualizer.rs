@@ -623,7 +623,7 @@ impl Visualizer {
                         let trail = (1.0 - diff / 2.2).max(0.0).powf(2.2);
                         let dist = (((c as f32 - cx) * 0.85).powi(2) + ((r as f32 - cy) * 1.5).powi(2)).sqrt();
                         let cr = theme_color(theme, (ang / TAU).rem_euclid(1.0), self.hue_shift, custom_rgb);
-                        let mut v = (trail * (0.45 + audio.bass * 0.75 + bb)).min(1.0);
+                        let mut v = (trail * (0.45 * bg_mul + audio.bass * 0.75 + bb)).min(1.0);
                         if self.beat_flash > 0.35 && dist < 2.2 {
                             v = (v + self.beat_flash * 0.8).min(1.0);
                         }
@@ -712,7 +712,7 @@ impl Visualizer {
                 for c in 0..cols {
                     let b1 = (-((c as f32 - self.knight_pos).powi(2)) / (width * 1.4)).exp();
                     let b2 = (-((c as f32 - mpos).powi(2)) / (width * 1.4)).exp();
-                    let inten = (b1.max(b2 * 0.85) * (0.4 + audio.bass * 0.75 + audio.mid * 0.35)).min(1.0);
+                    let inten = (b1.max(b2 * 0.85) * (0.4 * bg_mul + audio.bass * 0.75 + audio.mid * 0.35)).min(1.0);
                     let cr = theme_color(theme, c as f32 / c_div, self.hue_shift, custom_rgb);
                     for r in 0..rows {
                         let rw = 1.0 - (r as f32 - cy).abs() * if self.beat_flash < 0.3 { 0.12 } else { 0.03 };
@@ -886,7 +886,7 @@ impl Visualizer {
                         };
                         let rr = (cr[0] * cloud + bolt * 0.95).min(1.0);
                         let gg = (cr[1] * cloud + bolt * 0.95).min(1.0);
-                        let bb = (cr[2] * (cloud + 0.08) + bolt).min(1.0);
+                        let bb = (cr[2] * (cloud + 0.08 * bg_mul) + bolt).min(1.0);
                         set_key(&mut grid, c, r, rr, gg, bb);
                     }
                 }
