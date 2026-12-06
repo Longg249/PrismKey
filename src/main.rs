@@ -5,14 +5,18 @@ mod config;
 mod drivers;
 mod engine;
 mod features;
+mod tray;
 mod visualizer;
 
 use config::{
-    load_config, save_config, CUSTOM_CATEGORIES, DRIVERS, IDLE_MODES, MUSIC_CATEGORIES, THEMES,
+    load_config, save_config, CUSTOM_CATEGORIES, CUSTOM_MODES, DRIVERS, IDLE_MODES,
+    MUSIC_CATEGORIES, MUSIC_MODES, THEMES,
 };
 use eframe::egui::{self, Color32, Margin, RichText, Rounding, Stroke, Vec2};
 use engine::MusicRgbEngine;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tray::{TrayAction, TrayManager};
 
 const BG_DARK: Color32 = Color32::from_rgb(11, 14, 20);
 const CARD_BG: Color32 = Color32::from_rgb(19, 24, 35);
@@ -132,13 +136,15 @@ fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32) {
 
 struct PrismKeyApp {
     engine: MusicRgbEngine,
+    tray: TrayManager,
 }
 
 impl PrismKeyApp {
     fn new() -> Self {
         let cfg = load_config();
         let engine = MusicRgbEngine::start(cfg);
-        Self { engine }
+        let tray = TrayManager::start();
+        Self { engine, tray }
     }
 }
 
@@ -146,8 +152,34 @@ impl eframe::App for PrismKeyApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(33));
 
+        // Minimize to System Tray when user clicks the Close (X) button
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.tray.force_quit.load(Ordering::SeqCst)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
         let mut changed = false;
         let mut s = self.engine.state.lock().unwrap();
+
+        // Handle right-click System Tray menu actions
+        for act in self.tray.drain_actions() {
+            match act {
+                TrayAction::TogglePause => s.paused = !s.paused,
+                TrayAction::NextMode => {
+                    if s.cfg.effect_tab == "custom" {
+                        let i = CUSTOM_MODES.iter().position(|&m| m == s.cfg.custom_mode).unwrap_or(0);
+                        s.cfg.custom_mode = CUSTOM_MODES[(i + 1) % CUSTOM_MODES.len()].into();
+                    } else {
+                        let i = MUSIC_MODES.iter().position(|&m| m == s.cfg.mode).unwrap_or(0);
+                        s.cfg.mode = MUSIC_MODES[(i + 1) % MUSIC_MODES.len()].into();
+                    }
+                    s.cfg.auto_cycle = false;
+                    changed = true;
+                }
+            }
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_DARK).inner_margin(Margin::same(11.0)))
