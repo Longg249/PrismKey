@@ -377,7 +377,11 @@ impl eframe::App for PrismKeyApp {
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let hint = if is_music {
-                                format!("Idle -> {}", mode_label(&s.cfg.custom_mode))
+                                match s.cfg.idle_mode.as_str() {
+                                    "off" => "Idle -> Turn Off".to_string(),
+                                    "none" => "Idle -> Disabled".to_string(),
+                                    _ => format!("Idle -> {}", mode_label(&s.cfg.custom_mode)),
+                                }
                             } else {
                                 "Standalone (no audio needed)".to_string()
                             };
