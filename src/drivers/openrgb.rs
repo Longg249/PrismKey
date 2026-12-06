@@ -262,14 +262,23 @@ impl KeyboardDriver for OpenRgbDriver {
         payload.extend_from_slice(&data_size.to_le_bytes());
         payload.extend_from_slice(&(n as u16).to_le_bytes());
         let mut colors = vec![0u8; n * 4];
+        #[inline]
+        fn led_gamma(v: u8) -> u8 {
+            if v == 0 {
+                return 0;
+            }
+            let x = v as f32 / 255.0;
+            ((x * x) * 255.0).round().clamp(1.0, 255.0) as u8
+        }
+
         for &(led_idx, c, r) in &self.meta.coords {
             if led_idx < n {
                 let sc = (c * grid.cols / self.meta.cols.max(1)).min(grid.cols - 1);
                 let sr = (r * grid.rows / self.meta.rows.max(1)).min(grid.rows - 1);
                 let rgb = grid.get(sc, sr);
-                colors[led_idx * 4] = rgb[0];
-                colors[led_idx * 4 + 1] = rgb[1];
-                colors[led_idx * 4 + 2] = rgb[2];
+                colors[led_idx * 4] = led_gamma(rgb[0]);
+                colors[led_idx * 4 + 1] = led_gamma(rgb[1]);
+                colors[led_idx * 4 + 2] = led_gamma(rgb[2]);
             }
         }
         payload.extend_from_slice(&colors);

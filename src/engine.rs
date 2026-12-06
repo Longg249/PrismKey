@@ -311,6 +311,16 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
             sys_mon.apply(&mut grid, cfg.brightness);
         }
 
+        // Sync preview grid at the exact same moment we transmit to the keyboard
+        {
+            let mut s = state.lock().unwrap();
+            s.grid = grid.clone();
+            s.bass = af.bass;
+            s.is_beat = af.is_beat;
+            s.is_idle = use_idle;
+            s.audio_status = audio.device_name();
+        }
+
         let ok = driver.send_grid(&grid, false);
         if !ok && (driver.id() == "aula-wired" || driver.id() == "aula-24g") {
             fail_streak += 1;
@@ -331,16 +341,12 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
             let _ = sec.send_grid(&grid, false);
         }
 
-        {
-            let mut s = state.lock().unwrap();
-            s.grid = grid;
-            s.bass = af.bass;
-            s.is_beat = af.is_beat;
-            s.is_idle = use_idle;
-            s.audio_status = audio.device_name();
+        // Only yield when driver did not already pace the frame (e.g. Preview / idle skip)
+        if driver.id() == "preview" {
+            thread::sleep(Duration::from_millis(33));
+        } else {
+            thread::sleep(Duration::from_millis(5));
         }
-
-        thread::sleep(Duration::from_millis(20));
     }
 
     ambilight.stop();

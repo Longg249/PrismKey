@@ -218,6 +218,16 @@ impl KeyboardDriver for AulaWiredDriver {
     }
 
     fn send_grid(&mut self, grid: &Grid, force: bool) -> bool {
+        // Apply LED PWM gamma (~2.0) so physical keyboard brightness & fades match sRGB preview 1:1
+        #[inline]
+        fn led_gamma(v: u8) -> u8 {
+            if v == 0 {
+                return 0;
+            }
+            let x = v as f32 / 255.0;
+            ((x * x) * 255.0).round().clamp(1.0, 255.0) as u8
+        }
+
         let mut payload = vec![0u8; STREAM_LEN];
         for &idx in &self.active_leds {
             if idx >= STREAM_SLOTS {
@@ -227,9 +237,9 @@ impl KeyboardDriver for AulaWiredDriver {
             let r = idx % self.rows;
             if c < grid.cols && r < grid.rows {
                 let rgb = grid.get(c, r);
-                payload[idx * 3] = rgb[0];
-                payload[idx * 3 + 1] = rgb[1];
-                payload[idx * 3 + 2] = rgb[2];
+                payload[idx * 3] = led_gamma(rgb[0]);
+                payload[idx * 3 + 1] = led_gamma(rgb[1]);
+                payload[idx * 3 + 2] = led_gamma(rgb[2]);
             }
         }
         if !force && payload == self.last_frame {
