@@ -34,9 +34,15 @@ impl Grid {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct DeviceInfo {
+    pub short_label: String,
+    pub tooltip: String,
+}
+
 pub trait KeyboardDriver: Send {
     fn id(&self) -> &'static str;
-    fn display_name(&self) -> &str;
+    fn device_info(&self) -> DeviceInfo;
     fn cols(&self) -> usize;
     fn rows(&self) -> usize;
     fn send_grid(&mut self, grid: &Grid, force: bool) -> bool;
@@ -52,8 +58,11 @@ impl KeyboardDriver for PreviewDriver {
     fn id(&self) -> &'static str {
         "preview"
     }
-    fn display_name(&self) -> &str {
-        "Preview Mode (No Hardware)"
+    fn device_info(&self) -> DeviceInfo {
+        DeviceInfo {
+            short_label: "Preview Mode".into(),
+            tooltip: "No physical keyboard connected.\nRunning live on-screen RGB preview (16x6).".into(),
+        }
     }
     fn cols(&self) -> usize {
         16

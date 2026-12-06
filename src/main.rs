@@ -118,8 +118,8 @@ fn card_frame() -> egui::Frame {
         .inner_margin(Margin::symmetric(10.0, 8.0))
 }
 
-fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32) {
-    egui::Frame::none()
+fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str>) {
+    let resp = egui::Frame::none()
         .fill(Color32::from_rgb(23, 29, 42))
         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(40, 49, 68)))
         .rounding(Rounding::same(11.0))
@@ -131,7 +131,11 @@ fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32) {
                 ui.painter().circle_filled(r.center(), 3.2, dot);
                 ui.label(RichText::new(text).size(11.0).color(Color32::from_rgb(210, 220, 238)));
             });
-        });
+        })
+        .response;
+    if let Some(tip) = tooltip {
+        resp.on_hover_text(tip);
+    }
 }
 
 struct PrismKeyApp {
@@ -192,18 +196,18 @@ impl eframe::App for PrismKeyApp {
                     ui.label(RichText::new("RGB STUDIO").size(10.0).strong().color(ACCENT_CYAN));
                     ui.add_space(6.0);
 
-                    let drv_col = if s.driver_status.starts_with("preview") {
+                    let drv_col = if s.driver_status.starts_with("Preview") {
                         Color32::from_rgb(255, 185, 60)
                     } else {
                         Color32::from_rgb(65, 225, 130)
                     };
-                    status_pill(ui, &s.driver_status, drv_col);
-                    status_pill(ui, &s.audio_status, ACCENT_CYAN);
+                    status_pill(ui, &s.driver_status, drv_col, Some(&s.driver_tooltip));
+                    status_pill(ui, &s.audio_status, ACCENT_CYAN, Some("Active Windows WASAPI audio source"));
                     if s.multi_active {
-                        status_pill(ui, "+ OpenRGB", ACCENT_PINK);
+                        status_pill(ui, "+ OpenRGB", ACCENT_PINK, Some("Mirroring RGB to OpenRGB devices"));
                     }
                     if s.is_idle {
-                        status_pill(ui, "IDLE", Color32::from_rgb(255, 190, 70));
+                        status_pill(ui, "IDLE", Color32::from_rgb(255, 190, 70), Some("No audio detected — running idle effect"));
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

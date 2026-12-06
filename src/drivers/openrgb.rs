@@ -1,4 +1,4 @@
-use super::{Grid, KeyboardDriver};
+use super::{DeviceInfo, Grid, KeyboardDriver};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -76,6 +76,9 @@ fn read_str(b: &[u8], pos: &mut usize) -> Option<String> {
 struct KbMeta {
     index: u32,
     name: String,
+    vendor: String,
+    version: String,
+    serial: String,
     num_leds: usize,
     cols: usize,
     rows: usize,
@@ -87,12 +90,14 @@ fn parse_kb(dev_idx: u32, data: &[u8], proto_ver: u32) -> Option<KbMeta> {
     let _size = read_u32(data, &mut pos)?;
     let dev_type = read_u32(data, &mut pos)? as i32;
     let name = read_str(data, &mut pos)?;
-    if proto_ver >= 1 {
-        let _vendor = read_str(data, &mut pos)?;
-    }
+    let vendor = if proto_ver >= 1 {
+        read_str(data, &mut pos)?
+    } else {
+        String::new()
+    };
     let _desc = read_str(data, &mut pos)?;
-    let _ver = read_str(data, &mut pos)?;
-    let _serial = read_str(data, &mut pos)?;
+    let version = read_str(data, &mut pos)?;
+    let serial = read_str(data, &mut pos)?;
     let _loc = read_str(data, &mut pos)?;
 
     let num_modes = read_u16(data, &mut pos)? as usize;
@@ -154,6 +159,9 @@ fn parse_kb(dev_idx: u32, data: &[u8], proto_ver: u32) -> Option<KbMeta> {
     Some(KbMeta {
         index: dev_idx,
         name,
+        vendor,
+        version,
+        serial,
         num_leds,
         cols: cols.max(1),
         rows: rows.max(1),
@@ -164,7 +172,6 @@ fn parse_kb(dev_idx: u32, data: &[u8], proto_ver: u32) -> Option<KbMeta> {
 pub struct OpenRgbDriver {
     stream: TcpStream,
     meta: KbMeta,
-    display: String,
     last_send: Instant,
 }
 
@@ -203,11 +210,9 @@ impl OpenRgbDriver {
                 if let Ok((_, _, kdata)) = recv_pkt(&mut stream) {
                     if let Some(meta) = parse_kb(idx, &kdata, pver) {
                         let _ = send_pkt(&mut stream, meta.index, PKT_SET_CUSTOM_MODE, &[]);
-                        let display = format!("OpenRGB: {} ({} LEDs)", meta.name, meta.num_leds);
                         return Ok(Self {
                             stream,
                             meta,
-                            display,
                             last_send: Instant::now() - MIN_FRAME_GAP,
                         });
                     }
@@ -222,8 +227,22 @@ impl KeyboardDriver for OpenRgbDriver {
     fn id(&self) -> &'static str {
         "openrgb"
     }
-    fn display_name(&self) -> &str {
-        &self.display
+    fn device_info(&self) -> DeviceInfo {
+        let short = if self.meta.name.len() > 22 {
+            format!("{}...", &self.meta.name[..20])
+        } else {
+            self.meta.name.clone()
+        };
+        let vendor = if self.meta.vendor.is_empty() { "N/A" } else { &self.meta.vendor };
+        let ver = if self.meta.version.is_empty() { "N/A" } else { &self.meta.version };
+        let ser = if self.meta.serial.is_empty() { "N/A" } else { &self.meta.serial };
+        DeviceInfo {
+            short_label: short,
+            tooltip: format!(
+                "Device: {}\nVendor: {}\nConnection: OpenRGB SDK\nFirmware: {}\nSerial: {}\nMatrix: {}x{} ({} LEDs)",
+                self.meta.name, vendor, ver, ser, self.meta.cols, self.meta.rows, self.meta.num_leds
+            ),
+        }
     }
     fn cols(&self) -> usize {
         self.meta.cols

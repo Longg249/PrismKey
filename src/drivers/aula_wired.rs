@@ -1,5 +1,5 @@
 use super::win_hid::{enumerate_hid, HidHandle};
-use super::{Grid, KeyboardDriver};
+use super::{DeviceInfo, Grid, KeyboardDriver};
 use std::time::{Duration, Instant};
 
 const SINOWEALTH_VIDS: &[u16] = &[0x258A, 0x320F];
@@ -48,7 +48,12 @@ fn build_packet(cmd: u8, addr: [u8; 4], len: u16, payload: &[u8]) -> [u8; PACKET
 
 pub struct AulaWiredDriver {
     handle: HidHandle,
-    name: String,
+    vendor: String,
+    product: String,
+    serial: String,
+    vid: u16,
+    pid: u16,
+    rev: u16,
     original_config: [u8; CONFIG_LEN],
     config_modified: bool,
     active_leds: Vec<usize>,
@@ -85,13 +90,12 @@ impl AulaWiredDriver {
             if let Some(cfg) = Self::read_config(&h) {
                 let mut drv = Self {
                     handle: h,
-                    name: format!(
-                        "{} {} (USB {:04X}:{:04X})",
-                        if d.manufacturer.is_empty() { "Aula" } else { &d.manufacturer },
-                        if d.product.is_empty() { "Wired" } else { &d.product },
-                        d.vendor_id,
-                        d.product_id
-                    ),
+                    vendor: if d.manufacturer.is_empty() { "Sinowealth".into() } else { d.manufacturer.clone() },
+                    product: if d.product.is_empty() { "USB Keyboard".into() } else { d.product.clone() },
+                    serial: d.serial.clone(),
+                    vid: d.vendor_id,
+                    pid: d.product_id,
+                    rev: d.version_number,
                     original_config: cfg,
                     config_modified: false,
                     active_leds: DEFAULT_75_LEDS.to_vec(),
@@ -187,8 +191,24 @@ impl KeyboardDriver for AulaWiredDriver {
     fn id(&self) -> &'static str {
         "aula-wired"
     }
-    fn display_name(&self) -> &str {
-        &self.name
+    fn device_info(&self) -> DeviceInfo {
+        let short = if self.product.len() > 20 {
+            format!("{}... ({} LEDs)", &self.product[..18], self.active_leds.len())
+        } else {
+            format!("{} ({} LEDs)", self.product, self.active_leds.len())
+        };
+        let serial_txt = if self.serial.is_empty() {
+            "N/A (not exposed by firmware)"
+        } else {
+            &self.serial
+        };
+        DeviceInfo {
+            short_label: short,
+            tooltip: format!(
+                "Device: {}\nVendor: {}\nConnection: USB-C Wired\nVID:PID: {:04X}:{:04X}\nFirmware Rev: 0x{:04X}\nSerial: {}\nMatrix: {}x{} ({} LEDs)",
+                self.product, self.vendor, self.vid, self.pid, self.rev, serial_txt, self.cols, self.rows, self.active_leds.len()
+            ),
+        }
     }
     fn cols(&self) -> usize {
         self.cols

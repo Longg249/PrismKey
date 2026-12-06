@@ -8,8 +8,9 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetFeature, HidD_GetHidGuid,
-    HidD_GetManufacturerString, HidD_GetPreparsedData, HidD_GetProductString, HidD_SetFeature,
-    HidD_SetOutputReport, HidP_GetCaps, HIDD_ATTRIBUTES, HIDP_CAPS, PHIDP_PREPARSED_DATA,
+    HidD_GetManufacturerString, HidD_GetPreparsedData, HidD_GetProductString,
+    HidD_GetSerialNumberString, HidD_SetFeature, HidD_SetOutputReport, HidP_GetCaps,
+    HIDD_ATTRIBUTES, HIDP_CAPS, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Storage::FileSystem::{
@@ -22,12 +23,13 @@ pub struct HidDeviceInfo {
     pub path: String,
     pub vendor_id: u16,
     pub product_id: u16,
+    pub version_number: u16,
     pub usage_page: u16,
-    pub usage: u16,
     pub output_report_len: u16,
     pub feature_report_len: u16,
     pub manufacturer: String,
     pub product: String,
+    pub serial: String,
 }
 
 pub struct HidHandle(HANDLE);
@@ -188,22 +190,26 @@ pub fn enumerate_hid(vendor_ids: &[u16]) -> Vec<HidDeviceInfo> {
 
         let mut mbuf = [0u16; 128];
         let mut pbuf = [0u16; 128];
-        unsafe {
+        let mut sbuf = [0u16; 128];
+        let has_serial = unsafe {
             let _ = HidD_GetManufacturerString(h, mbuf.as_mut_ptr() as *mut _, 256);
             let _ = HidD_GetProductString(h, pbuf.as_mut_ptr() as *mut _, 256);
+            let ok = HidD_GetSerialNumberString(h, sbuf.as_mut_ptr() as *mut _, 256).as_bool();
             let _ = CloseHandle(h);
-        }
+            ok
+        };
 
         results.push(HidDeviceInfo {
             path,
             vendor_id: attr.VendorID,
             product_id: attr.ProductID,
+            version_number: attr.VersionNumber,
             usage_page: caps.UsagePage,
-            usage: caps.Usage,
             output_report_len: caps.OutputReportByteLength,
             feature_report_len: caps.FeatureReportByteLength,
             manufacturer: utf16_to_string(&mbuf),
             product: utf16_to_string(&pbuf),
+            serial: if has_serial { utf16_to_string(&sbuf) } else { String::new() },
         });
     }
 

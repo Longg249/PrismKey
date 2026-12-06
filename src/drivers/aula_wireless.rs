@@ -1,6 +1,6 @@
 use super::aula_wired::DEFAULT_75_LEDS;
 use super::win_hid::{enumerate_hid, HidHandle};
-use super::{Grid, KeyboardDriver};
+use super::{DeviceInfo, Grid, KeyboardDriver};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -86,41 +86,30 @@ fn build_frames(payload: &[u8]) -> Vec<[u8; FRAME_LEN]> {
 
 pub struct AulaWirelessDriver {
     handle: HidHandle,
-    name: String,
+    vendor: String,
+    product: String,
+    serial: String,
+    vid: u16,
+    pid: u16,
+    rev: u16,
     last_payload: Vec<u8>,
     last_chunk: Instant,
     last_frame_start: Instant,
 }
 
 impl AulaWirelessDriver {
-    pub fn probe() -> Option<String> {
-        for d in enumerate_hid(COMPX_VIDS) {
-            if d.usage_page == 0xFF02 && d.output_report_len as usize == FRAME_LEN {
-                return Some(format!(
-                    "{} {} ({:04X}:{:04X})",
-                    if d.manufacturer.is_empty() { "Compx" } else { &d.manufacturer },
-                    if d.product.is_empty() { "2.4G Wireless" } else { &d.product },
-                    d.vendor_id,
-                    d.product_id
-                ));
-            }
-        }
-        None
-    }
-
     pub fn open() -> Result<Self, String> {
         for d in enumerate_hid(COMPX_VIDS) {
             if d.usage_page == 0xFF02 && d.output_report_len as usize == FRAME_LEN {
                 if let Some(h) = HidHandle::open_rw(&d.path) {
                     return Ok(Self {
                         handle: h,
-                        name: format!(
-                            "{} {} ({:04X}:{:04X})",
-                            if d.manufacturer.is_empty() { "Compx" } else { &d.manufacturer },
-                            if d.product.is_empty() { "2.4G Wireless" } else { &d.product },
-                            d.vendor_id,
-                            d.product_id
-                        ),
+                        vendor: if d.manufacturer.is_empty() { "Compx".into() } else { d.manufacturer.clone() },
+                        product: if d.product.is_empty() { "2.4G Wireless".into() } else { d.product.clone() },
+                        serial: d.serial.clone(),
+                        vid: d.vendor_id,
+                        pid: d.product_id,
+                        rev: d.version_number,
                         last_payload: Vec::new(),
                         last_chunk: Instant::now() - CHUNK_GAP,
                         last_frame_start: Instant::now() - MIN_FRAME_PERIOD,
@@ -136,8 +125,24 @@ impl KeyboardDriver for AulaWirelessDriver {
     fn id(&self) -> &'static str {
         "aula-24g"
     }
-    fn display_name(&self) -> &str {
-        &self.name
+    fn device_info(&self) -> DeviceInfo {
+        let short = if self.product.len() > 22 {
+            format!("{}...", &self.product[..20])
+        } else {
+            self.product.clone()
+        };
+        let serial_txt = if self.serial.is_empty() {
+            "N/A (not exposed by receiver)"
+        } else {
+            &self.serial
+        };
+        DeviceInfo {
+            short_label: short,
+            tooltip: format!(
+                "Device: {}\nVendor: {}\nConnection: 2.4 GHz Wireless\nVID:PID: {:04X}:{:04X}\nFirmware Rev: 0x{:04X}\nSerial: {}\nMatrix: 16x6 ({} LEDs)",
+                self.product, self.vendor, self.vid, self.pid, self.rev, serial_txt, DEFAULT_75_LEDS.len()
+            ),
+        }
     }
     fn cols(&self) -> usize {
         16
