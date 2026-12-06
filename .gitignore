@@ -1,0 +1,12 @@
+# Rust build artifacts
+target/
+
+# Local user config & binaries (keep repo lightweight; attach .exe to GitHub Releases if desired)
+config.json
+*.exe
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

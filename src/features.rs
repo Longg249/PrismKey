@@ -1,0 +1,450 @@
+use crate::drivers::Grid;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+use sysinfo::System;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+    ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HALFTONE, SRCCOPY,
+};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
+    MOD_NOREPEAT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMessageW, GetSystemMetrics, PostThreadMessageW, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY,
+    WM_QUIT,
+};
+
+// =============================================================================
+// 1. Native Win32 GDI Screen Ambilight (blazingly fast StretchBlt -> cols x rows)
+// =============================================================================
+
+pub struct ScreenAmbilight {
+    grid: Arc<Mutex<Vec<[f32; 3]>>>,
+    dims: Arc<Mutex<(usize, usize)>>,
+    running: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ScreenAmbilight {
+    pub fn new(cols: usize, rows: usize) -> Self {
+        Self {
+            grid: Arc::new(Mutex::new(vec![[0.0; 3]; cols * rows])),
+            dims: Arc::new(Mutex::new((cols, rows))),
+            running: Arc::new(AtomicBool::new(false)),
+            thread: None,
+        }
+    }
+
+    pub fn resize(&self, cols: usize, rows: usize) {
+        if let Ok(mut d) = self.dims.lock() {
+            *d = (cols.max(1), rows.max(1));
+        }
+        if let Ok(mut g) = self.grid.lock() {
+            g.resize(cols.max(1) * rows.max(1), [0.0; 3]);
+        }
+    }
+
+    pub fn start(&mut self) {
+        if self.running.load(Ordering::SeqCst) {
+            return;
+        }
+        self.running.store(true, Ordering::SeqCst);
+        let grid = Arc::clone(&self.grid);
+        let dims = Arc::clone(&self.dims);
+        let running = Arc::clone(&self.running);
+        self.thread = Some(thread::spawn(move || {
+            while running.load(Ordering::SeqCst) {
+                let t0 = Instant::now();
+                let (c, r) = *dims.lock().unwrap();
+                if let Some(sampled) = capture_screen_grid(c, r) {
+                    if let Ok(mut g) = grid.lock() {
+                        if g.len() == sampled.len() {
+                            for (dst, src) in g.iter_mut().zip(sampled.iter()) {
+                                dst[0] = dst[0] * 0.35 + src[0] * 0.65;
+                                dst[1] = dst[1] * 0.35 + src[1] * 0.65;
+                                dst[2] = dst[2] * 0.35 + src[2] * 0.65;
+                            }
+                        } else {
+                            *g = sampled;
+                        }
+                    }
+                }
+                let el = t0.elapsed();
+                if el < Duration::from_millis(60) {
+                    thread::sleep(Duration::from_millis(60) - el);
+                }
+            }
+        }));
+    }
+
+    pub fn stop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
+        }
+    }
+
+    pub fn get_grid(&self, cols: usize, rows: usize) -> Vec<[f32; 3]> {
+        let g = self.grid.lock().unwrap();
+        if g.len() == cols * rows {
+            g.clone()
+        } else {
+            vec![[0.0; 3]; cols * rows]
+        }
+    }
+}
+
+impl Drop for ScreenAmbilight {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn capture_screen_grid(cols: usize, rows: usize) -> Option<Vec<[f32; 3]>> {
+    unsafe {
+        let sw = GetSystemMetrics(SM_CXSCREEN);
+        let sh = GetSystemMetrics(SM_CYSCREEN);
+        if sw <= 0 || sh <= 0 {
+            return None;
+        }
+        let hdc_screen = GetDC(HWND::default());
+        if hdc_screen.is_invalid() {
+            return None;
+        }
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        let hbm = CreateCompatibleBitmap(hdc_screen, cols as i32, rows as i32);
+        let old = SelectObject(hdc_mem, hbm);
+
+        let _ = SetStretchBltMode(hdc_mem, HALFTONE);
+        let ok = StretchBlt(
+            hdc_mem,
+            0,
+            0,
+            cols as i32,
+            rows as i32,
+            hdc_screen,
+            0,
+            0,
+            sw,
+            sh,
+            SRCCOPY,
+        )
+        .as_bool();
+        if !ok {
+            let _ = BitBlt(hdc_mem, 0, 0, cols as i32, rows as i32, hdc_screen, 0, 0, SRCCOPY);
+        }
+
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: cols as i32,
+                biHeight: -(rows as i32), // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; cols * rows * 4];
+        GetDIBits(
+            hdc_mem,
+            hbm,
+            0,
+            rows as u32,
+            Some(pixels.as_mut_ptr() as *mut _),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+
+        SelectObject(hdc_mem, old);
+        let _ = DeleteObject(hbm);
+        let _ = DeleteDC(hdc_mem);
+        ReleaseDC(HWND::default(), hdc_screen);
+
+        // Convert BGRA (row-major) -> RGB (col-major) with saturation boost
+        let mut out = vec![[0.0f32; 3]; cols * rows];
+        for r in 0..rows {
+            for c in 0..cols {
+                let off = (r * cols + c) * 4;
+                let b = pixels[off] as f32 / 255.0;
+                let g = pixels[off + 1] as f32 / 255.0;
+                let rr = pixels[off + 2] as f32 / 255.0;
+                let mean = (rr + g + b) / 3.0;
+                out[c * rows + r] = [
+                    (mean + (rr - mean) * 1.45).clamp(0.0, 1.0),
+                    (mean + (g - mean) * 1.45).clamp(0.0, 1.0),
+                    (mean + (b - mean) * 1.45).clamp(0.0, 1.0),
+                ];
+            }
+        }
+        Some(out)
+    }
+}
+
+// =============================================================================
+// 2. System Monitor Overlay (CPU F1-F6, RAM F7-F12 — clean 3-zone, unlit = OFF)
+// =============================================================================
+
+pub struct SystemMonitorOverlay {
+    sys: System,
+    pub cpu_pct: f32,
+    pub ram_pct: f32,
+    last_poll: Instant,
+}
+
+impl SystemMonitorOverlay {
+    pub fn new() -> Self {
+        let mut sys = System::new();
+        sys.refresh_cpu_usage();
+        sys.refresh_memory();
+        Self {
+            sys,
+            cpu_pct: 0.0,
+            ram_pct: 0.0,
+            last_poll: Instant::now() - Duration::from_secs(2),
+        }
+    }
+
+    pub fn apply(&mut self, grid: &mut Grid, brightness: f32) {
+        if self.last_poll.elapsed() >= Duration::from_millis(750) {
+            self.last_poll = Instant::now();
+            self.sys.refresh_cpu_usage();
+            self.sys.refresh_memory();
+            self.cpu_pct = (self.sys.global_cpu_usage() / 100.0).clamp(0.0, 1.0);
+            let total = self.sys.total_memory().max(1) as f32;
+            self.ram_pct = (self.sys.used_memory() as f32 / total).clamp(0.0, 1.0);
+        }
+
+        if grid.cols < 14 {
+            return;
+        }
+        for c in 2..14 {
+            grid.set(c, 0, [0, 0, 0]);
+        }
+
+        let cpu_colors: [[f32; 3]; 6] = [
+            [0.0, 1.0, 0.2],
+            [0.0, 1.0, 0.2],
+            [1.0, 0.75, 0.0],
+            [1.0, 0.75, 0.0],
+            [1.0, 0.1, 0.0],
+            [1.0, 0.1, 0.0],
+        ];
+        let cpu_lit = self.cpu_pct * 6.0;
+        for i in 0..6 {
+            let fill = (cpu_lit - i as f32).clamp(0.0, 1.0);
+            if fill >= 0.05 {
+                let v = (0.25 + 0.75 * fill) * brightness;
+                let col = cpu_colors[i];
+                grid.set(
+                    2 + i,
+                    0,
+                    [(col[0] * v * 255.0) as u8, (col[1] * v * 255.0) as u8, (col[2] * v * 255.0) as u8],
+                );
+            }
+        }
+
+        let ram_colors: [[f32; 3]; 6] = [
+            [0.0, 0.9, 1.0],
+            [0.0, 0.9, 1.0],
+            [0.2, 0.45, 1.0],
+            [0.2, 0.45, 1.0],
+            [0.9, 0.15, 1.0],
+            [0.9, 0.15, 1.0],
+        ];
+        let ram_lit = self.ram_pct * 6.0;
+        for i in 0..6 {
+            let fill = (ram_lit - i as f32).clamp(0.0, 1.0);
+            if fill >= 0.05 {
+                let v = (0.25 + 0.75 * fill) * brightness;
+                let col = ram_colors[i];
+                grid.set(
+                    8 + i,
+                    0,
+                    [(col[0] * v * 255.0) as u8, (col[1] * v * 255.0) as u8, (col[2] * v * 255.0) as u8],
+                );
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 3. Typing Ripple Overlay (GetAsyncKeyState -> expanding key-press ripples)
+// =============================================================================
+
+pub const VK_POS: &[(i32, usize, usize)] = &[
+    (0x1B, 0, 0),
+    (0x70, 2, 0), (0x71, 3, 0), (0x72, 4, 0), (0x73, 5, 0),
+    (0x74, 6, 0), (0x75, 7, 0), (0x76, 8, 0), (0x77, 9, 0),
+    (0x78, 10, 0), (0x79, 11, 0), (0x7A, 12, 0), (0x7B, 13, 0),
+    (0xC0, 0, 1), (0x31, 1, 1), (0x32, 2, 1), (0x33, 3, 1), (0x34, 4, 1),
+    (0x35, 5, 1), (0x36, 6, 1), (0x37, 7, 1), (0x38, 8, 1), (0x39, 9, 1),
+    (0x30, 10, 1), (0xBD, 11, 1), (0xBB, 12, 1), (0x08, 13, 1), (0x2E, 15, 1),
+    (0x09, 0, 2), (b'Q' as i32, 1, 2), (b'W' as i32, 2, 2), (b'E' as i32, 3, 2),
+    (b'R' as i32, 4, 2), (b'T' as i32, 5, 2), (b'Y' as i32, 6, 2), (b'U' as i32, 7, 2),
+    (b'I' as i32, 8, 2), (b'O' as i32, 9, 2), (b'P' as i32, 10, 2),
+    (0xDB, 11, 2), (0xDD, 12, 2), (0xDC, 13, 2),
+    (0x14, 0, 3), (b'A' as i32, 1, 3), (b'S' as i32, 2, 3), (b'D' as i32, 3, 3),
+    (b'F' as i32, 4, 3), (b'G' as i32, 5, 3), (b'H' as i32, 6, 3), (b'J' as i32, 7, 3),
+    (b'K' as i32, 8, 3), (b'L' as i32, 9, 3), (0xBA, 10, 3), (0xDE, 11, 3), (0x0D, 13, 3),
+    (0xA0, 0, 4), (b'Z' as i32, 1, 4), (b'X' as i32, 2, 4), (b'C' as i32, 3, 4),
+    (b'V' as i32, 4, 4), (b'B' as i32, 5, 4), (b'N' as i32, 6, 4), (b'M' as i32, 7, 4),
+    (0xBC, 8, 4), (0xBE, 9, 4), (0xBF, 10, 4), (0xA1, 13, 4), (0x26, 14, 4),
+    (0xA2, 0, 5), (0x5B, 1, 5), (0xA4, 2, 5), (0x20, 5, 5),
+    (0xA5, 8, 5), (0xA3, 10, 5), (0x25, 13, 5), (0x28, 14, 5), (0x27, 15, 5),
+];
+
+struct KeyRipple {
+    cx: f32,
+    cy: f32,
+    r: f32,
+    strength: f32,
+}
+
+pub struct TypingRippleOverlay {
+    prev_down: HashMap<i32, bool>,
+    ripples: Vec<KeyRipple>,
+}
+
+impl TypingRippleOverlay {
+    pub fn new() -> Self {
+        Self {
+            prev_down: HashMap::new(),
+            ripples: Vec::new(),
+        }
+    }
+
+    pub fn update_and_apply(&mut self, grid: &mut Grid, brightness: f32, dt: f32) {
+        for &(vk, cx, cy) in VK_POS {
+            let down = unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+            let was = self.prev_down.insert(vk, down).unwrap_or(false);
+            if down && !was {
+                self.ripples.push(KeyRipple {
+                    cx: cx as f32,
+                    cy: cy as f32,
+                    r: 0.0,
+                    strength: 1.0,
+                });
+            }
+        }
+        if self.ripples.is_empty() {
+            return;
+        }
+        for rp in &mut self.ripples {
+            rp.r += dt * 11.0;
+            rp.strength *= 0.84;
+        }
+        self.ripples.retain(|rp| rp.strength > 0.06 && rp.r < 5.0);
+
+        for rp in &self.ripples {
+            let c0 = (rp.cx - 4.0).max(0.0) as usize;
+            let c1 = ((rp.cx + 5.0) as usize).min(grid.cols);
+            let r0 = (rp.cy - 3.0).max(0.0) as usize;
+            let r1 = ((rp.cy + 4.0) as usize).min(grid.rows);
+            for c in c0..c1 {
+                for r in r0..r1 {
+                    let dist = ((c as f32 - rp.cx).powi(2) + ((r as f32 - rp.cy) * 1.2).powi(2)).sqrt();
+                    let ring = (-((dist - rp.r).powi(2)) / 0.9).exp() * rp.strength;
+                    if ring > 0.05 {
+                        let add = (ring * brightness * 255.0) as u16;
+                        let cur = grid.get(c, r);
+                        grid.set(
+                            c,
+                            r,
+                            [
+                                (cur[0] as u16 + add).min(255) as u8,
+                                (cur[1] as u16 + add).min(255) as u8,
+                                (cur[2] as u16 + add).min(255) as u8,
+                            ],
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 4. Global Hotkeys (Ctrl+Alt+Arrows / T / P)
+// =============================================================================
+
+#[derive(Debug, Clone, Copy)]
+pub enum HotkeyAction {
+    NextMode,
+    PrevMode,
+    NextTheme,
+    TogglePause,
+    BrightUp,
+    BrightDown,
+}
+
+pub struct GlobalHotkeyManager {
+    tid: Arc<Mutex<u32>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl GlobalHotkeyManager {
+    pub fn start<F>(on_action: F) -> Self
+    where
+        F: Fn(HotkeyAction) + Send + 'static,
+    {
+        let tid = Arc::new(Mutex::new(0u32));
+        let tid_clone = Arc::clone(&tid);
+        let thread = thread::spawn(move || unsafe {
+            *tid_clone.lock().unwrap() = GetCurrentThreadId();
+            let mods: HOT_KEY_MODIFIERS = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+            let specs = [
+                (1, 0x27u32, HotkeyAction::NextMode),
+                (2, 0x25u32, HotkeyAction::PrevMode),
+                (3, b'T' as u32, HotkeyAction::NextTheme),
+                (4, b'P' as u32, HotkeyAction::TogglePause),
+                (5, 0x26u32, HotkeyAction::BrightUp),
+                (6, 0x28u32, HotkeyAction::BrightDown),
+            ];
+            let mut reg = Vec::new();
+            for &(id, vk, _) in &specs {
+                if RegisterHotKey(HWND::default(), id, mods, vk).is_ok() {
+                    reg.push(id);
+                }
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+                if msg.message == WM_HOTKEY {
+                    let id = msg.wParam.0 as i32;
+                    if let Some(&(_, _, act)) = specs.iter().find(|s| s.0 == id) {
+                        on_action(act);
+                    }
+                }
+            }
+            for id in reg {
+                let _ = UnregisterHotKey(HWND::default(), id);
+            }
+        });
+        Self {
+            tid,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for GlobalHotkeyManager {
+    fn drop(&mut self) {
+        let t = *self.tid.lock().unwrap();
+        if t != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(t, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
+        }
+    }
+}
