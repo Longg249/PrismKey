@@ -243,68 +243,84 @@ const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
     KeyCapDef { label: ">", col: 15, row: 5, x: 15.0, w: 1.0, is_knob: false },
 ];
 
-fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], label: Option<&str>, is_knob: bool) {
+fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: bool) {
     let lum = (rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16) / 3;
     let is_lit = lum > 6;
 
     if is_knob {
         let c = kr.center();
-        let rad = (kr.width().min(kr.height()) * 0.46).max(5.0);
+        let rad = (kr.width().min(kr.height()) * 0.48).max(6.0);
+        // Brushed dark aluminum rotary knob with subtle rim & notch
+        painter.circle_filled(c, rad + 1.5, Color32::from_rgb(8, 10, 15));
         painter.circle(
             c,
             rad,
-            Color32::from_rgb(26, 30, 40),
-            Stroke::new(1.5_f32, Color32::from_rgb(70, 82, 105)),
+            Color32::from_rgb(32, 38, 52),
+            Stroke::new(1.4_f32, Color32::from_rgb(76, 88, 114)),
         );
-        painter.circle_filled(c, rad * 0.45, Color32::from_rgb(16, 19, 27));
+        painter.circle_filled(c, rad * 0.62, Color32::from_rgb(20, 24, 34));
+        painter.circle_filled(
+            egui::pos2(c.x + rad * 0.34, c.y - rad * 0.34),
+            1.6,
+            ACCENT_CYAN,
+        );
         return;
     }
 
+    // Soft dual-layer switch-plate RGB underglow bleed
     if is_lit {
-        let alpha = ((lum as f32 / 255.0) * 65.0).clamp(15.0, 65.0) as u8;
+        let a_outer = ((lum as f32 / 255.0) * 34.0).clamp(8.0, 34.0) as u8;
+        let a_inner = ((lum as f32 / 255.0) * 72.0).clamp(18.0, 72.0) as u8;
         painter.rect_filled(
-            kr.expand(1.8),
+            kr.expand(3.2),
+            7.0,
+            Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a_outer),
+        );
+        painter.rect_filled(
+            kr.expand(1.3),
             5.5,
-            Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], alpha),
+            Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a_inner),
         );
     }
 
-    let fill = if is_lit {
+    // Keycap base skirt (darker bottom edge for 3D depth)
+    let base_col = if is_lit {
         Color32::from_rgb(
-            (18 + (rgb[0] as u16 * 237 / 255)) as u8,
-            (21 + (rgb[1] as u16 * 234 / 255)) as u8,
-            (29 + (rgb[2] as u16 * 226 / 255)) as u8,
+            (18 + (rgb[0] as u16 * 185 / 255)) as u8,
+            (21 + (rgb[1] as u16 * 182 / 255)) as u8,
+            (28 + (rgb[2] as u16 * 178 / 255)) as u8,
         )
     } else {
-        Color32::from_rgb(19, 22, 31)
+        Color32::from_rgb(21, 25, 35)
     };
-    let border = if is_lit {
+    let rim_col = if is_lit {
         Color32::from_rgba_unmultiplied(
-            rgb[0].saturating_add(40),
-            rgb[1].saturating_add(40),
-            rgb[2].saturating_add(40),
-            190,
+            rgb[0].saturating_add(55),
+            rgb[1].saturating_add(55),
+            rgb[2].saturating_add(55),
+            180,
         )
     } else {
-        Color32::from_rgb(36, 42, 56)
+        Color32::from_rgb(38, 45, 62)
     };
-    painter.rect(kr, 4.0, fill, Stroke::new(1.0_f32, border));
+    painter.rect(kr, 4.8, base_col, Stroke::new(1.0_f32, rim_col));
 
-    if let Some(txt) = label {
-        let txt_col = if lum > 145 {
-            Color32::from_rgb(15, 18, 25)
-        } else if is_lit {
-            Color32::from_rgba_unmultiplied(245, 248, 255, 225)
+    // Sculpted keycap top dish (clean blank PBT aesthetic, no text clutter)
+    let top_rect = egui::Rect::from_min_max(
+        egui::pos2(kr.min.x + 2.0, kr.min.y + 1.5),
+        egui::pos2(kr.max.x - 2.0, kr.max.y - 3.0),
+    );
+    if top_rect.width() > 3.0 && top_rect.height() > 3.0 {
+        let top_col = if is_lit {
+            Color32::from_rgb(
+                (26 + (rgb[0] as u16 * 228 / 255)) as u8,
+                (30 + (rgb[1] as u16 * 224 / 255)) as u8,
+                (38 + (rgb[2] as u16 * 217 / 255)) as u8,
+            )
         } else {
-            Color32::from_rgb(76, 86, 108)
+            Color32::from_rgb(28, 33, 46)
         };
-        painter.text(
-            kr.center(),
-            egui::Align2::CENTER_CENTER,
-            txt,
-            egui::FontId::proportional(if txt.len() > 2 { 8.5 } else { 9.5 }),
-            txt_col,
-        );
+        painter.rect_filled(top_rect, 3.2, top_col);
     }
 }
 
@@ -424,20 +440,42 @@ impl eframe::App for PrismKeyApp {
                     );
                     let painter = ui.painter();
 
+                    // Sleek anodized aluminum keyboard case + recessed switch plate
                     painter.rect(
                         rect,
-                        9.0,
-                        Color32::from_rgb(12, 15, 22),
-                        Stroke::new(1.2_f32, Color32::from_rgb(38, 46, 64)),
+                        13.0,
+                        Color32::from_rgb(18, 22, 32),
+                        Stroke::new(1.4_f32, Color32::from_rgb(52, 62, 84)),
                     );
+                    let plate = rect.shrink(6.0);
+                    painter.rect(
+                        plate,
+                        8.0,
+                        Color32::from_rgb(9, 12, 18),
+                        Stroke::new(1.0_f32, Color32::from_rgb(28, 34, 48)),
+                    );
+
+                    // Subtle side-light accent strips on left & right chassis edges
+                    if s.cfg.side_mode > 0 {
+                        let sc = s.cfg.side_color;
+                        let strip_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 195);
+                        let glow_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 45);
+                        let sy0 = rect.min.y + 26.0;
+                        let sy1 = rect.max.y - 26.0;
+                        let left_strip = egui::Rect::from_min_max(egui::pos2(rect.min.x + 1.5, sy0), egui::pos2(rect.min.x + 4.0, sy1));
+                        let right_strip = egui::Rect::from_min_max(egui::pos2(rect.max.x - 4.0, sy0), egui::pos2(rect.max.x - 1.5, sy1));
+                        painter.rect_filled(left_strip.expand(2.5), 3.0, glow_col);
+                        painter.rect_filled(right_strip.expand(2.5), 3.0, glow_col);
+                        painter.rect_filled(left_strip, 1.5, strip_col);
+                        painter.rect_filled(right_strip, 1.5, strip_col);
+                    }
 
                     let cols = s.grid.cols;
                     let rows = s.grid.rows;
-                    let pad = 10.0;
-                    let gap = 3.5;
+                    let pad = 11.0;
+                    let gap = 4.0;
 
                     if cols == 16 && rows == 6 {
-                        // Authentic 1:1 physical 75% keyboard layout matching hardware LED indices
                         let inner_w = (rect.width() - pad * 2.0).max(100.0);
                         let inner_h = (rect.height() - pad * 2.0).max(60.0);
                         let unit_w = inner_w / 16.0;
@@ -449,10 +487,9 @@ impl eframe::App for PrismKeyApp {
                             let w = (k.w * unit_w - gap).max(6.0);
                             let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, row_h));
                             let rgb = s.grid.get(k.col, k.row);
-                            draw_keycap(painter, kr, rgb, Some(k.label), k.is_knob);
+                            draw_keycap(painter, kr, rgb, k.is_knob);
                         }
                     } else {
-                        // Dynamic grid fallback for TKL / Full-size / OpenRGB layouts
                         let cw = ((rect.width() - pad * 2.0 - gap * (cols - 1) as f32) / cols as f32).max(6.0);
                         let ch = ((rect.height() - pad * 2.0 - gap * (rows - 1) as f32) / rows as f32).max(6.0);
                         for c in 0..cols {
@@ -461,7 +498,7 @@ impl eframe::App for PrismKeyApp {
                                 let x = rect.min.x + pad + c as f32 * (cw + gap);
                                 let y = rect.min.y + pad + r as f32 * (ch + gap);
                                 let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(cw, ch));
-                                draw_keycap(painter, kr, rgb, None, false);
+                                draw_keycap(painter, kr, rgb, false);
                             }
                         }
                     }
