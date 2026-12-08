@@ -1,124 +1,188 @@
-# PrismKey — Phần Mềm Điều Khiển Đèn RGB Bàn Phím Theo Nhạc
+<div align="center">
 
-**PrismKey** là ứng dụng desktop viết thuần bằng **Rust** siêu nhẹ (**~4,4 MB**, 1 file `.exe` độc lập, không cần cài Python hay thư viện ngoài), giúp đồng bộ **đèn LED bàn phím nhảy theo nhạc thời gian thực**, chạy **hiệu ứng nền không cần nhạc**, **Ambilight theo màn hình**, **chỉnh độ sáng màn hình ngoài HDMI (DDC/CI)** và **âm lượng hệ thống** — hỗ trợ trực tiếp các dòng bàn phím **Aula / Sinowealth (USB-C & 2.4 GHz)** và **hơn 200+ mẫu bàn phím qua OpenRGB SDK**.
+<img src="assets/banner.svg" alt="PrismKey — Universal Keyboard RGB Studio" width="100%" />
+
+<br/>
+
+[![Release](https://img.shields.io/github/v/release/Longg249/PrismKey?style=for-the-badge&color=6C63FF&label=RELEASE)](https://github.com/Longg249/PrismKey/releases/latest)
+[![Rust](https://img.shields.io/badge/Rust-Native%20~4.4MB-F43F82?style=for-the-badge&logo=rust&logoColor=white)](Cargo.toml)
+[![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-38BDF8?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Longg249/PrismKey/releases/latest)
+[![License](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](#license)
+
+<h3>
+  <a href="#-tiếng-việt">🇻🇳 Tiếng Việt</a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#-english">🇬🇧 English</a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="https://github.com/Longg249/PrismKey/releases/latest">⬇️ Download PrismKey.exe</a>
+</h3>
+
+</div>
 
 ---
 
-## ✨ Tính Năng Nổi Bật
+```text
+  [ Audio WASAPI / Screen GDI ] ──▶ [ 2048-pt FFT + AGC + Beat ] ──▶ [ 28 Effects + LED Gamma x² ]
+                                                                                  │
+          ┌───────────────────────────┬───────────────────────────┬───────────────┴───────────────┐
+          ▼                           ▼                           ▼                               ▼
+   Aula USB-C (20.8 FPS)     Aula 2.4GHz (HSV 8ch)       OpenRGB SDK (200+ KB)       HDMI DDC/CI & Volume
+```
 
-### 🎨 Giao Diện Obsidian Tối Giản & Hiển Thị Chuẩn 1:1
-- **Giao diện nền đen Carbon (`Obsidian`)**: Bố cục 3 cột gọn gàng (`920 × 625`), hiển thị đầy đủ 100% tính năng ngay khi mở mà không cần kéo giãn hay cuộn cửa sổ.
-- **Minh họa bàn phím 75% tối giản**: Keycap PBT trống nổi khối 3D, hắt sáng RGB 2 lớp từ khe switch, núm xoay kim loại và 2 dải đèn cạnh bên (tự thích ứng lưới TKL / Full-size khi dùng OpenRGB).
-- **Hiệu chỉnh Gamma PWM (`x²`) & Đồng bộ khung hình 1:1**: Độ đậm màu, hiệu ứng mờ dần và nhịp nhảy trên bàn phím thật khớp chính xác với màn hình xem trước.
-- **Thông số phần cứng chi tiết (Tooltip)**: Hiển thị tên bàn phím trên thanh tiêu đề; rê chuột vào để xem **Tên thiết bị, Hãng, Kết nối, VID:PID, Firmware Rev, Serial Number và số LED / ma trận**.
-- **Thu nhỏ xuống khay hệ thống (System Tray)**: Bấm nút đóng (`X`) sẽ ẩn gọn xuống khay hệ thống gần đồng hồ để đèn và phím tắt vẫn chạy ngầm. Click trái để mở lại; click phải để mở menu nhanh (`Open`, `Pause/Resume`, `Next Effect`, `Quit`).
+---
 
-### 🎛️ Thanh Điều Khiển Nhanh (Quick Control Bar)
-- **Âm lượng hệ thống / Bluetooth (`0–100%`) + Nút Mute**: Dùng Windows Core Audio (`IAudioEndpointVolume`) đồng bộ 2 chiều với Windows và núm xoay âm lượng trên bàn phím.
-- **Độ sáng màn hình ngoài qua HDMI / DisplayPort (`0–100%`)**: Điều khiển trực tiếp độ sáng phần cứng màn hình qua chuẩn **DDC/CI** (`dxva2.dll`) trên luồng nền mượt mà.
-- **Bắt trực tiếp phím tăng/giảm sáng trên bàn phím (`Fn + F1 / F2`)**: Đọc tín hiệu HID Consumer (`0x0070` / `0x006F`) qua Windows Raw Input (`RIDEV_INPUTSINK`) để tăng/giảm độ sáng màn hình HDMI mỗi bước ±5% — **hoạt động ngay cả khi đã thu nhỏ xuống System Tray hoặc đang chơi game toàn màn hình**.
+<a id="-tiếng-việt"></a>
+
+# 🇻🇳 Tiếng Việt
+
+**PrismKey** là phần mềm điều khiển đèn RGB bàn phím theo nhạc viết thuần bằng **Rust** — chỉ **1 file `.exe` ~4,4 MB**, chạy ngầm siêu nhẹ dưới khay hệ thống, không cần cài Python hay driver nặng nề của hãng.
+
+### ⚡ Điểm khác biệt của PrismKey
+
+| Hạng mục | PrismKey đem lại |
+| --- | --- |
+| **Siêu nhẹ, 0 độ trễ** | Biên dịch native Rust (~4,4 MB), ăn rất ít RAM/CPU, nhịp USB chuẩn từng mili-giây |
+| **Giao diện Obsidian Carbon** | Bố cục 3 cột (`920 × 625`) thấy trọn 100% tính năng không cần resize; minh họa bàn phím 75% keycap PBT 3D tối giản |
+| **Khớp màu 1:1 với đèn thật** | Hiệu chỉnh đường cong **LED Gamma PWM (`x²`)** + đồng bộ khung hình tức thì |
+| **Quick Control Bar** | Kéo trực tiếp **Âm lượng Windows/Bluetooth + Mute** và **Độ sáng màn hình ngoài HDMI (DDC/CI)** |
+| **Phím sáng bàn phím → HDMI** | Bấm thẳng **`Fn + F1 / F2`** để tăng/giảm độ sáng màn hình ngoài (±5%) kể cả khi đã thu nhỏ app |
+| **System Tray thông minh** | Bấm `X` tự ẩn xuống khay hệ thống; chuột trái mở lại, chuột phải `Pause / Next Effect / Quit` |
 
 ### 🌈 28 Hiệu Ứng Chia 2 Tab Riêng Biệt
-- **Tab Music Reactive (15 hiệu ứng có nhạc)** — bắt âm thanh hệ thống trực tiếp qua **Windows WASAPI Loopback** (không cần Stereo Mix, tự chuyển khi bạn đổi loa Windows) + FFT 2048 điểm (`rustfft`) + Tự cân bằng âm lượng (AGC) + Nhận diện nhịp Beat:
-  - **Equalizer**: `Bars`, `Mirror`, `VU Meter`, `Pulse`, `Heartbeat (ECG)`, `Waterfall`, `Bass Clash`
-  - **Dynamic FX**: `Ripple`, `Wave`, `Vortex`, `Radar`, `Knight`, `Confetti`, `Lightning`, `Bounce`
-- **Tab Custom / No-Music (13 hiệu ứng chạy độc lập không cần nhạc)** — chạy 24/7 không cần âm thanh, hoặc tự động bật khi nhạc tạm dừng (**Idle Fallback**):
-  - **Smooth Flow**: `Rainbow Wave`, `Aurora`, `Breathing`, `Gradient`, `Solid Color`
-  - **Living Scenes**: `Starlight`, `Ambient Rain`, `Fireplace`, `Lava Lamp`, `Ocean Tide`, `RGB Snake`
-  - **Screen & Typing**: `Ambilight` (đồng bộ màu màn hình bằng Win32 GDI), `Heatmap` (bản đồ nhiệt phím hay gõ)
-- **9 bảng màu + Chọn màu tuỳ ý (Custom RGB Picker)**: `rainbow`, `cyberpunk`, `fire`, `ocean`, `matrix`, `sunset`, `aurora`, `ice`, `custom`.
 
-### ⚙️ Lớp Phủ Thông Minh & Điều Khiển Phần Cứng
-- **Pure Black BG (No Backlight)**: Tắt đen tuyệt đối (`0, 0, 0`) các phím chưa có tín hiệu nhạc để hiệu ứng nổi gắt và sắc nét.
-- **Nút đặt mặc định nhanh (`Def` / `Reset`)**: Đặt nhanh Độ nhạy (`1.15x`), Tốc độ (`1.00x`) hoặc toàn bộ 4 thanh tinh chỉnh về mặc định.
-- **Typing Ripple Overlay**: Gõ phím nào lóe sáng và tỏa vòng sóng đè lên nền nhạc đang chạy.
-- **Hàng phím F báo CPU / RAM**: `F1–F6` hiển thị % CPU (Xanh → Vàng → Đỏ), `F7–F12` hiển thị % RAM (Cyan → Xanh dương → Tím).
-- **Điều khiển đèn cạnh bên (Side Lights USB-C)**: Chọn chế độ (`Off`, `Flow`, `Breathe`, `Static`, `Neon`), màu sắc, tốc độ (`0–4`), độ sáng (`0–4`) và bấm **Apply** an toàn.
-- **Tự động đổi hiệu ứng (Auto-Cycle 20s)** & **Đồng bộ đa thiết bị (Multi-Device OpenRGB Sync)** cho chuột/dải LED hỗ trợ OpenRGB.
+<details open>
+<summary><b>🎵 Tab Music Reactive — 15 hiệu ứng nhảy theo nhạc (WASAPI Loopback, không cần Stereo Mix)</b></summary>
 
----
+- **Equalizer (7)**: `Bars`, `Mirror`, `VU Meter`, `Pulse`, `Heartbeat (ECG)`, `Waterfall`, `Bass Clash`
+- **Dynamic FX (8)**: `Ripple`, `Wave`, `Vortex`, `Radar`, `Knight`, `Confetti`, `Lightning`, `Bounce`
+- Hỗ trợ **Pure Black BG** (tắt đen tuyệt đối nền khi không có nhịp), **Auto-Gain** (nhạc nhỏ hay EDM đều nhảy đẹp), tự động chuyển nguồn khi bạn đổi loa Windows.
 
-## ⌨️ Các Dòng Bàn Phím Hỗ Trợ
+</details>
 
-| Driver | Kết nối | Các dòng hỗ trợ |
-| --- | --- | --- |
-| `aula-wired` | Cắm dây USB-C | Các dòng **Aula / Sinowealth** giao thức HID 520-byte (`VID:258A` / `320F`): AU75, F75, F87/Pro, F99/Pro, F65, F108, S75... (tự đọc ma trận phím `0x83`) |
-| `aula-24g` | Đầu thu 2.4 GHz | Các dòng **Aula / Compx** không dây 2.4 GHz (`VID:3554`) dùng gói đèn `0x13 0x88` có nén màu HSV và giới hạn băng thông 8-chunk chống chớp |
-| `openrgb` | OpenRGB SDK (`127.0.0.1:6742`) | **200+ mẫu bàn phím** từ Razer, Logitech G, Corsair, ASUS ROG, SteelSeries, HyperX, Keychron, Glorious, Redragon, Ducky, Wooting, MSI... |
-| `preview` | Không cần phím | Chế độ mô phỏng RGB trực tiếp trên màn hình |
+<details>
+<summary><b>✨ Tab Custom / No-Music — 13 hiệu ứng độc lập không cần nhạc (kiêm Idle Fallback)</b></summary>
 
-*(Ở chế độ `auto`, PrismKey tự động chuyển mượt giữa USB-C Wired và 2.4 GHz khi bạn cắm hoặc rút dây cáp).*
+- **Smooth Flow (5)**: `Rainbow Wave`, `Aurora`, `Breathing`, `Gradient`, `Solid Color`
+- **Living Scenes (6)**: `Starlight`, `Ambient Rain`, `Fireplace`, `Lava Lamp`, `Ocean Tide`, `RGB Snake`
+- **Screen & Typing (2)**: `Ambilight` *(đồng bộ màu màn hình Win32 GDI)*, `Heatmap` *(bản đồ nhiệt gõ phím)*
 
----
+</details>
 
-## 🎹 Phím Tắt Toàn Cục (Global Hotkeys)
+<details>
+<summary><b>⚙️ Lớp phủ & Điều khiển phần cứng nâng cao</b></summary>
 
-| Tổ hợp phím | Chức năng |
+- **9 bảng màu + Custom Color Picker**: `rainbow`, `cyberpunk`, `fire`, `ocean`, `matrix`, `sunset`, `aurora`, `ice`, `custom`
+- **Hàng phím F báo CPU / RAM**: `F1–F6` báo % CPU (Xanh → Vàng → Đỏ), `F7–F12` báo % RAM (Cyan → Xanh dương → Tím)
+- **Typing Ripple Overlay**: Gõ phím nào lóe sáng tỏa sóng ngay trên nền nhạc
+- **Side Lights (USB-C)**: Chỉnh chế độ (`Off / Flow / Breathe / Static / Neon`), màu, tốc độ, độ sáng dải đèn cạnh bên Aula
+- **Hardware Tooltip**: Rê chuột vào tên bàn phím để xem `VID:PID`, `Firmware Rev`, `Serial Number`, `Matrix / số LED`
+- **Nút đặt mặc định nhanh (`Def` / `Reset`)**, **Auto-Cycle (20s)**, **Multi-Device OpenRGB Sync**
+
+</details>
+
+### ⌨️ Bàn Phím Hỗ Trợ & Phím Tắt Toàn Cục
+
+- **Trực tiếp không cần app trung gian**:
+  - `aula-wired`: Các dòng **Aula / Sinowealth USB-C** (`VID:258A` / `320F`): AU75, F75, F87/Pro, F99/Pro, F65, F108, S75... (tự đọc ma trận phím `0x83`)
+  - `aula-24g`: Đầu thu **2.4 GHz Compx** (`VID:3554`, nén màu HSV chống chớp)
+- **Qua OpenRGB SDK (`127.0.0.1:6742`)**: **200+ mẫu bàn phím** của Razer, Logitech G, Corsair, ASUS ROG, SteelSeries, HyperX, Keychron, Glorious, Redragon, Ducky, Wooting...
+
+| Phím tắt toàn cục | Chức năng |
 | --- | --- |
-| `Ctrl + Alt + ← / →` | Đổi hiệu ứng trước / tiếp theo (trong tab hiện tại) |
-| `Ctrl + Alt + T` | Đổi bảng màu (Theme) |
+| `Ctrl + Alt + ← / →` | Chuyển hiệu ứng trước / tiếp (trong tab đang chọn) |
+| `Ctrl + Alt + T` | Đổi bảng màu |
 | `Ctrl + Alt + ↑ / ↓` | Tăng / giảm độ sáng đèn bàn phím |
-| `Ctrl + Alt + P` | Tạm dừng / tiếp tục hiệu ứng đèn |
-| `Fn + F1 / F2` *(Phím sáng)* | Giảm / tăng độ sáng màn hình ngoài HDMI (±5%) |
+| `Ctrl + Alt + P` | Tạm dừng / tiếp tục |
+| `Fn + F1 / F2` | Giảm / tăng độ sáng màn hình ngoài HDMI (±5%) |
+
+### 🚀 Cài Đặt & An Toàn Phần Cứng
+
+1. Tải **[PrismKey.exe](https://github.com/Longg249/PrismKey/releases/latest)** → Tắt phần mềm driver hãng (nếu đang mở) → Nhấp đúp chạy ngay!
+2. Chỉ stream RAM (`0x08` / `0x88`), **không ghi Flash trong vòng lặp**, khóa sàn `>= 48 ms` (~20,8 FPS) để không bao giờ mất phím hay double-click khi gõ.
 
 ---
 
-## 🚀 Hướng Dẫn Sử Dụng Nhanh (Windows)
+<a id="-english"></a>
 
-1. Kết nối bàn phím qua **USB-C** (khuyên dùng để đạt 20,8 FPS siêu mượt), đầu thu **2.4 GHz**, hoặc bật **OpenRGB → SDK Server**.
-2. Tắt phần mềm driver hãng (như Aula Driver) nếu đang mở để tránh xung đột cổng HID.
-3. Mở trực tiếp file **`PrismKey.exe`**.
+# 🇬🇧 English
 
-Mọi thiết lập sẽ tự động lưu vào file `config.json` nằm cùng thư mục với `PrismKey.exe`.
+**PrismKey** is an ultra-lightweight, native **Rust** desktop RGB studio (**~4.4 MB** single `.exe`, zero runtime dependencies) delivering **real-time music-reactive lighting**, **standalone ambient scenes**, **screen Ambilight**, **external HDMI brightness control (DDC/CI)**, and **system audio volume control** for **Aula / Sinowealth keyboards** and **200+ keyboards via OpenRGB SDK**.
 
----
+### ⚡ Why PrismKey?
 
-## 🛠️ Tự Biên Dịch Từ Mã Nguồn
+| Feature | What You Get |
+| --- | --- |
+| **Native Rust (~4.4 MB)** | Single portable executable, tiny RAM/CPU footprint, rock-solid USB HID timing |
+| **Obsidian Carbon UI** | Compact 3-column layout (`920 × 625`) — all controls visible without resizing; sculpted blank PBT 75% preview |
+| **1:1 LED Gamma Sync** | Hardware **PWM Gamma (`x²`)** + exact frame sync so physical LEDs match the on-screen preview |
+| **Quick Control Bar** | Dedicated **System/Bluetooth Volume + Mute** and **HDMI/DP Monitor Brightness (DDC/CI)** sliders |
+| **Direct HDMI Brightness Keys** | Press **`Fn + F1 / F2`** to adjust external HDMI monitor brightness (±5%) even while minimized to tray |
+| **Native System Tray** | Closing (`X`) minimizes cleanly to the Windows System Tray; left-click restores, right-click for quick actions |
 
-Yêu cầu cài Rust (`stable-x86_64-pc-windows-gnullvm` kèm LLVM-MinGW, hoặc `stable-x86_64-pc-windows-msvc` kèm MSVC Build Tools):
+### 🌈 28 Categorized Effects (2 Dedicated Tabs)
+
+<details>
+<summary><b>🎵 Music Reactive (15 effects — Windows WASAPI Loopback, no Stereo Mix)</b></summary>
+
+- **Equalizer (7)**: `Bars`, `Mirror`, `VU Meter`, `Pulse`, `Heartbeat (ECG)`, `Waterfall`, `Bass Clash`
+- **Dynamic FX (8)**: `Ripple`, `Wave`, `Vortex`, `Radar`, `Knight`, `Confetti`, `Lightning`, `Bounce`
+- Includes **Pure Black BG**, **Auto-Gain Control (AGC)**, **Beat Detection**, and automatic WASAPI speaker hot-switching.
+
+</details>
+
+<details>
+<summary><b>✨ Custom / No-Music (13 standalone effects & Idle Fallback)</b></summary>
+
+- **Smooth Flow (5)**: `Rainbow Wave`, `Aurora`, `Breathing`, `Gradient`, `Solid Color`
+- **Living Scenes (6)**: `Starlight`, `Ambient Rain`, `Fireplace`, `Lava Lamp`, `Ocean Tide`, `RGB Snake`
+- **Screen & Typing (2)**: `Ambilight` *(native Win32 GDI screen sync)*, `Heatmap` *(live typing heat map)*
+
+</details>
+
+<details>
+<summary><b>⚙️ Overlays, Drivers & Hardware Controls</b></summary>
+
+- **9 Themes + Custom Color Picker**: `rainbow`, `cyberpunk`, `fire`, `ocean`, `matrix`, `sunset`, `aurora`, `ice`, `custom`
+- **F-Row System Monitor**: `F1–F6` live CPU bar (Green → Yellow → Red) & `F7–F12` live RAM bar (Cyan → Blue → Magenta)
+- **Typing Ripple Overlay**, **Aula USB-C Side Lights panel**, **Hardware Info Tooltip** (`VID:PID`, Firmware Rev, Serial, LED count), **One-click `Def`/`Reset`**, **Auto-Cycle**, and **Multi-Device OpenRGB Sync**
+- **Drivers**: `aula-wired` (Sinowealth USB-C 520-byte HID), `aula-24g` (Compx 2.4 GHz receiver), `openrgb` (200+ Razer/Logitech/Corsair/ASUS/SteelSeries/HyperX/Keychron/Glorious/Wooting boards), `preview`
+
+</details>
+
+### 🛠️ Build from Source
 
 ```powershell
 cargo build --release
+# Output: target\release\prismkey.exe (~4.4 MB)
 ```
 
-File chạy độc lập (~4,4 MB, không cần DLL ngoài) sẽ được tạo tại:
-
-```text
-target\release\prismkey.exe
-```
-
-### Cấu Trúc Mã Nguồn
+<details>
+<summary><b>📁 Source Architecture</b></summary>
 
 ```text
 src/
-├── main.rs            # Giao diện egui Obsidian, bàn phím 3D tối giản, Quick Control Bar
-├── engine.rs          # Engine đa luồng, hot-plug USB/2.4GHz, đồng bộ đa thiết bị
-├── visualizer.rs      # 15 hiệu ứng theo nhạc + 13 hiệu ứng Custom không cần nhạc
-├── audio.rs           # Bắt âm thanh WASAPI Loopback/Mic + FFT 2048 điểm (rustfft)
-├── features.rs        # Ambilight Win32 GDI, CPU/RAM hàng F, Typing Ripple, Hotkeys
-├── monitor.rs         # Chỉnh độ sáng màn hình ngoài HDMI/DP qua chuẩn DDC/CI
-├── volume.rs          # Điều khiển âm lượng Windows/Bluetooth (IAudioEndpointVolume)
-├── tray.rs            # System Tray native Windows & Raw Input phím sáng Fn+F1/F2
-├── config.rs          # Lưu/nạp config.json & danh mục hiệu ứng/bảng màu
-└── drivers/
-    ├── mod.rs         # Trait KeyboardDriver & tự động nhận diện bàn phím
-    ├── win_hid.rs     # Giao tiếp trực tiếp Win32 SetupAPI + hid.dll
-    ├── aula_wired.rs  # Driver USB-C Sinowealth 520-byte + hiệu chỉnh LED Gamma
-    ├── aula_wireless.rs # Driver không dây 2.4 GHz Compx (nén màu HSV chống chớp)
-    └── openrgb.rs     # Client TCP OpenRGB SDK Protocol v3 thuần Rust
+├── main.rs            # egui Obsidian UI, sculpted 75% preview, Quick Control Bar
+├── engine.rs          # Multi-threaded RGB engine, hot-plug, multi-device sync
+├── visualizer.rs      # 15 Music Reactive + 13 Custom / No-Music effects
+├── audio.rs           # Native WASAPI Loopback/Mic + 2048-pt rustfft
+├── features.rs        # Win32 GDI Ambilight, CPU/RAM F-row, Typing Ripple, Hotkeys
+├── monitor.rs         # Native Windows DDC/CI external HDMI/DP brightness
+├── volume.rs          # Native Windows Core Audio (IAudioEndpointVolume)
+├── tray.rs            # Native Windows System Tray & Raw Input Fn+F1/F2 keys
+├── config.rs          # Persistent config.json & effect/theme registries
+└── drivers/           # Pure Win32 HID (Aula Wired / 2.4GHz) & OpenRGB SDK TCP
 ```
 
----
-
-## ⚠️ Lưu Ý An Toàn Phần Cứng
-
-- Hiệu ứng động chỉ dùng lệnh stream RAM trực tiếp (`0x08` Wired / `0x88` 2.4 GHz), **tuyệt đối không ghi Flash/EEPROM** trong vòng lặp nên không gây chai chip nhớ.
-- Nhịp gửi USB-C được khóa sàn an toàn `>= 48 ms` (~20,8 FPS) để chip 8051 luôn đủ thời gian quét phím (không bị mất phím hay double-click khi gõ).
-- Ghi cấu hình đèn cạnh bên (`0x04`) luôn đọc kiểm tra chữ ký `5A A5` trước khi ghi và chỉ chạy đúng 1 lần khi bạn bấm **Apply**.
-- Driver `2.4 GHz` không bao giờ ghi đè cấu hình qua sóng radio; hãy chuyển bàn phím sang chế độ Custom/Per-Key bằng USB hoặc app hãng trước để màu không dây hiển thị sạch đẹp.
+</details>
 
 ---
 
-## 📄 Giấy Phép
+<a id="license"></a>
 
-MIT License
+<div align="center">
+
+**Hardware Safety:** Volatile RAM streaming only (`0x08` / `0x88`) · Zero Flash wear · Safe `>= 48 ms` wired key-scan pacing · `5A A5` validated config writes
+
+MIT License — Built with ❤️ in Rust by [Longg249](https://github.com/Longg249)
+
+</div>
