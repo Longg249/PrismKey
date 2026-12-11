@@ -417,11 +417,11 @@ impl eframe::App for PrismKeyApp {
         // =====================================================================
         egui::SidePanel::left("nav_rail")
             .resizable(false)
-            .exact_width(172.0)
+            .exact_width(196.0)
+            .show_separator_line(true)
             .frame(
                 egui::Frame::none()
                     .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                     .inner_margin(Margin::symmetric(14.0, 16.0)),
             )
             .show(ctx, |ui| {
@@ -485,14 +485,14 @@ impl eframe::App for PrismKeyApp {
                         .fill(if s.paused { SIGNAL_RED } else { ACTIVE_FILL })
                         .stroke(Stroke::NONE)
                         .rounding(Rounding::same(5.0))
-                        .min_size(Vec2::new(72.0, 28.0));
+                        .min_size(Vec2::new(80.0, 28.0));
                         if ui.add(pause_btn).clicked() {
                             s.paused = !s.paused;
                         }
 
                         let rescan_btn = egui::Button::new(RichText::new("Rescan").size(12.0))
                             .rounding(Rounding::same(5.0))
-                            .min_size(Vec2::new(64.0, 28.0));
+                            .min_size(Vec2::new(76.0, 28.0));
                         if ui.add(rescan_btn).clicked() {
                             s.reload_driver = true;
                         }
@@ -500,9 +500,9 @@ impl eframe::App for PrismKeyApp {
 
                     ui.add_space(10.0);
 
-                    // Hardware connection status
+                    // Hardware connection status (truncated so it never overflows sidebar width)
                     let connected = !s.driver_status.starts_with("Preview");
-                    ui.label(RichText::new(&s.audio_status).size(11.0).color(TEXT_DIM));
+                    ui.add(egui::Label::new(RichText::new(&s.audio_status).size(11.0).color(TEXT_DIM)).truncate());
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
                         let dot = if !connected {
@@ -513,8 +513,11 @@ impl eframe::App for PrismKeyApp {
                             SIGNAL_GREEN
                         };
                         ui.painter().circle_filled(r.center(), 3.2, dot);
-                        ui.label(RichText::new(&s.driver_status).size(11.5).color(TEXT_PRIMARY))
-                            .on_hover_text(&s.driver_tooltip);
+                        ui.add(
+                            egui::Label::new(RichText::new(&s.driver_status).size(11.5).color(TEXT_PRIMARY))
+                                .truncate(),
+                        )
+                        .on_hover_text(&s.driver_tooltip);
                     });
                 });
             });
