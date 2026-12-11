@@ -23,13 +23,28 @@ use std::time::Duration;
 use tray::{TrayAction, TrayManager};
 use volume::VolumeController;
 
-const BG_DARK: Color32 = Color32::from_rgb(9, 9, 13);
-const CARD_BG: Color32 = Color32::from_rgb(17, 18, 25);
-const CARD_BORDER: Color32 = Color32::from_rgb(40, 43, 58);
-const ACCENT: Color32 = Color32::from_rgb(108, 99, 255);
-const ACCENT_PINK: Color32 = Color32::from_rgb(244, 63, 130);
-const ACCENT_CYAN: Color32 = Color32::from_rgb(56, 189, 248);
-const TEXT_MUTED: Color32 = Color32::from_rgb(142, 150, 170);
+// Restrained Monochrome Studio Palette (Wootility / Teenage Engineering inspired)
+// Let the keyboard's own RGB be the only neon color on screen.
+const BG_SIDEBAR: Color32 = Color32::from_rgb(17, 17, 19);
+const BG_MAIN: Color32 = Color32::from_rgb(23, 23, 26);
+const SURFACE: Color32 = Color32::from_rgb(31, 31, 35);
+const SURFACE_HOVER: Color32 = Color32::from_rgb(41, 41, 47);
+const BORDER_SUBTLE: Color32 = Color32::from_rgb(43, 43, 49);
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(242, 242, 244);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(161, 161, 170);
+const TEXT_DIM: Color32 = Color32::from_rgb(113, 113, 122);
+const ACTIVE_FILL: Color32 = Color32::from_rgb(244, 244, 246);
+const ACTIVE_TEXT: Color32 = Color32::from_rgb(16, 16, 18);
+const SIGNAL_GREEN: Color32 = Color32::from_rgb(52, 211, 153);
+const SIGNAL_AMBER: Color32 = Color32::from_rgb(245, 158, 11);
+const SIGNAL_RED: Color32 = Color32::from_rgb(239, 68, 68);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavSection {
+    Lighting,
+    Hardware,
+    AudioDisplay,
+}
 
 fn mode_label(m: &str) -> &'static str {
     match m {
@@ -67,25 +82,10 @@ fn mode_label(m: &str) -> &'static str {
 
 fn idle_label(im: &str) -> &'static str {
     match im {
-        "use_custom" => "Run Custom",
-        "off" => "Turn Off",
-        "none" => "Stay Music",
-        _ => "Run Custom",
-    }
-}
-
-fn theme_swatch(t: &str, custom: [u8; 3]) -> Color32 {
-    match t {
-        "rainbow" => Color32::from_rgb(255, 95, 162),
-        "cyberpunk" => Color32::from_rgb(176, 66, 255),
-        "fire" => Color32::from_rgb(255, 110, 30),
-        "ocean" => Color32::from_rgb(0, 185, 255),
-        "matrix" => Color32::from_rgb(40, 235, 110),
-        "sunset" => Color32::from_rgb(255, 140, 95),
-        "aurora" => Color32::from_rgb(50, 230, 190),
-        "ice" => Color32::from_rgb(155, 225, 255),
-        "custom" => Color32::from_rgb(custom[0], custom[1], custom[2]),
-        _ => ACCENT,
+        "use_custom" => "Switch to Standalone",
+        "off" => "Turn off LEDs",
+        "none" => "Keep music effect",
+        _ => "Switch to Standalone",
     }
 }
 
@@ -98,26 +98,25 @@ fn create_window_icon() -> IconData {
             let fy = y as f32 / (size - 1) as f32;
             let dx = (fx - 0.5).abs();
             let dy = (fy - 0.5).abs();
-            let in_rounded = dx < 0.44 && dy < 0.44 && (dx + dy) < 0.76;
+            let in_box = dx < 0.44 && dy < 0.44 && (dx + dy) < 0.78;
             let off = (y * size + x) * 4;
-            if in_rounded {
-                // Prism gradient background (Cyan -> Indigo -> Rose)
-                let r = (56.0 + fx * 188.0) as u8;
-                let g = (189.0 - fx * 126.0 + fy * 25.0).clamp(0.0, 255.0) as u8;
-                let b = (248.0 - fx * 90.0) as u8;
-                // Minimal 3x2 dark keycap dots inside icon
-                let gx = (x as i32 - 6) % 7;
-                let gy = (y as i32 - 9) % 8;
-                let is_key = x >= 6 && x < 26 && y >= 9 && y < 23 && gx < 5 && gy < 5;
-                if is_key {
-                    rgba[off] = 16;
-                    rgba[off + 1] = 18;
-                    rgba[off + 2] = 26;
+            if in_box {
+                let is_dot = x >= 20 && x <= 24 && y >= 7 && y <= 11;
+                let is_keys = x >= 7 && x <= 24 && y >= 16 && y <= 23 && ((x - 7) % 5 < 3) && ((y - 16) % 4 < 3);
+                if is_dot {
+                    rgba[off] = 245;
+                    rgba[off + 1] = 158;
+                    rgba[off + 2] = 11;
+                    rgba[off + 3] = 255;
+                } else if is_keys {
+                    rgba[off] = 242;
+                    rgba[off + 1] = 242;
+                    rgba[off + 2] = 244;
                     rgba[off + 3] = 255;
                 } else {
-                    rgba[off] = r;
-                    rgba[off + 1] = g;
-                    rgba[off + 2] = b;
+                    rgba[off] = 24;
+                    rgba[off + 1] = 24;
+                    rgba[off + 2] = 27;
                     rgba[off + 3] = 255;
                 }
             }
@@ -131,64 +130,40 @@ fn create_window_icon() -> IconData {
 }
 
 fn configure_style(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG_DARK;
-    visuals.window_fill = BG_DARK;
-    visuals.extreme_bg_color = Color32::from_rgb(35, 39, 54); // visible slider rail!
-    visuals.slider_trailing_fill = true;
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = BG_MAIN;
+    v.window_fill = BG_MAIN;
+    v.extreme_bg_color = Color32::from_rgb(44, 44, 50);
+    v.slider_trailing_fill = true;
 
-    visuals.widgets.noninteractive.bg_fill = CARD_BG;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, CARD_BORDER);
+    v.widgets.noninteractive.bg_fill = SURFACE;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_SECONDARY);
 
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(28, 31, 42);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(28, 31, 42);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(48, 52, 68));
-    visuals.widgets.inactive.rounding = Rounding::same(6.0);
+    v.widgets.inactive.bg_fill = SURFACE;
+    v.widgets.inactive.weak_bg_fill = SURFACE;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    v.widgets.inactive.rounding = Rounding::same(5.0);
 
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(40, 44, 60);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_CYAN);
-    visuals.widgets.hovered.rounding = Rounding::same(6.0);
+    v.widgets.hovered.bg_fill = SURFACE_HOVER;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(82, 82, 91));
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    v.widgets.hovered.rounding = Rounding::same(5.0);
 
-    visuals.widgets.active.bg_fill = ACCENT;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
-    visuals.widgets.active.rounding = Rounding::same(6.0);
+    v.widgets.active.bg_fill = ACTIVE_FILL;
+    v.widgets.active.bg_stroke = Stroke::NONE;
+    v.widgets.active.fg_stroke = Stroke::new(1.0_f32, ACTIVE_TEXT);
+    v.widgets.active.rounding = Rounding::same(5.0);
 
-    visuals.selection.bg_fill = ACCENT;
-    visuals.selection.stroke = Stroke::new(1.2_f32, Color32::WHITE);
-    ctx.set_visuals(visuals);
+    v.selection.bg_fill = Color32::from_rgb(212, 212, 216);
+    v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    ctx.set_visuals(v);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = Vec2::new(6.0, 5.0);
-    style.spacing.button_padding = Vec2::new(8.0, 3.5);
+    style.spacing.item_spacing = Vec2::new(8.0, 7.0);
+    style.spacing.button_padding = Vec2::new(9.0, 4.5);
     ctx.set_style(style);
-}
-
-fn card_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(CARD_BG)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
-        .rounding(Rounding::same(11.0))
-        .inner_margin(Margin::symmetric(11.0, 9.0))
-}
-
-fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str>) {
-    let resp = egui::Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)))
-        .rounding(Rounding::same(11.0))
-        .inner_margin(Margin::symmetric(8.0, 2.5))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(6.5), egui::Sense::hover());
-                ui.painter().circle_filled(r.center(), 3.2, dot);
-                ui.label(RichText::new(text).size(11.0).color(Color32::from_rgb(225, 228, 238)));
-            });
-        })
-        .response;
-    if let Some(tip) = tooltip {
-        resp.on_hover_text(tip);
-    }
 }
 
 struct KeyCapDef {
@@ -200,7 +175,6 @@ struct KeyCapDef {
 }
 
 const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
-    // Row 0: Esc, F1-F12, Rotary Knob (16.0u)
     KeyCapDef { col: 0, row: 0, x: 0.0, w: 1.0, is_knob: false },
     KeyCapDef { col: 2, row: 0, x: 1.5, w: 1.0, is_knob: false },
     KeyCapDef { col: 3, row: 0, x: 2.5, w: 1.0, is_knob: false },
@@ -215,7 +189,6 @@ const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
     KeyCapDef { col: 12, row: 0, x: 12.0, w: 1.0, is_knob: false },
     KeyCapDef { col: 13, row: 0, x: 13.0, w: 1.0, is_knob: false },
     KeyCapDef { col: 15, row: 0, x: 15.0, w: 1.0, is_knob: true },
-    // Row 1 (16.0u)
     KeyCapDef { col: 0, row: 1, x: 0.0, w: 1.0, is_knob: false },
     KeyCapDef { col: 1, row: 1, x: 1.0, w: 1.0, is_knob: false },
     KeyCapDef { col: 2, row: 1, x: 2.0, w: 1.0, is_knob: false },
@@ -231,7 +204,6 @@ const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
     KeyCapDef { col: 12, row: 1, x: 12.0, w: 1.0, is_knob: false },
     KeyCapDef { col: 13, row: 1, x: 13.0, w: 2.0, is_knob: false },
     KeyCapDef { col: 15, row: 1, x: 15.0, w: 1.0, is_knob: false },
-    // Row 2 (16.0u)
     KeyCapDef { col: 0, row: 2, x: 0.0, w: 1.5, is_knob: false },
     KeyCapDef { col: 1, row: 2, x: 1.5, w: 1.0, is_knob: false },
     KeyCapDef { col: 2, row: 2, x: 2.5, w: 1.0, is_knob: false },
@@ -247,7 +219,6 @@ const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
     KeyCapDef { col: 12, row: 2, x: 12.5, w: 1.0, is_knob: false },
     KeyCapDef { col: 13, row: 2, x: 13.5, w: 1.5, is_knob: false },
     KeyCapDef { col: 15, row: 2, x: 15.0, w: 1.0, is_knob: false },
-    // Row 3 (16.0u)
     KeyCapDef { col: 0, row: 3, x: 0.0, w: 1.75, is_knob: false },
     KeyCapDef { col: 1, row: 3, x: 1.75, w: 1.0, is_knob: false },
     KeyCapDef { col: 2, row: 3, x: 2.75, w: 1.0, is_knob: false },
@@ -262,7 +233,6 @@ const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
     KeyCapDef { col: 11, row: 3, x: 11.75, w: 1.0, is_knob: false },
     KeyCapDef { col: 13, row: 3, x: 12.75, w: 2.25, is_knob: false },
     KeyCapDef { col: 15, row: 3, x: 15.0, w: 1.0, is_knob: false },
-    // Row 4 (16.0u)
     KeyCapDef { col: 0, row: 4, x: 0.0, w: 2.25, is_knob: false },
     KeyCapDef { col: 1, row: 4, x: 2.25, w: 1.0, is_knob: false },
     KeyCapDef { col: 2, row: 4, x: 3.25, w: 1.0, is_knob: false },
@@ -277,7 +247,6 @@ const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
     KeyCapDef { col: 13, row: 4, x: 12.25, w: 1.75, is_knob: false },
     KeyCapDef { col: 14, row: 4, x: 14.0, w: 1.0, is_knob: false },
     KeyCapDef { col: 15, row: 4, x: 15.0, w: 1.0, is_knob: false },
-    // Row 5 (16.0u)
     KeyCapDef { col: 0, row: 5, x: 0.0, w: 1.25, is_knob: false },
     KeyCapDef { col: 1, row: 5, x: 1.25, w: 1.25, is_knob: false },
     KeyCapDef { col: 2, row: 5, x: 2.5, w: 1.25, is_knob: false },
@@ -297,57 +266,45 @@ fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: b
     if is_knob {
         let c = kr.center();
         let rad = (kr.width().min(kr.height()) * 0.48).max(6.0);
-        painter.circle_filled(c, rad + 1.5, Color32::from_rgb(8, 10, 15));
+        painter.circle_filled(c, rad + 1.5, Color32::from_rgb(10, 10, 12));
         painter.circle(
             c,
             rad,
-            Color32::from_rgb(32, 38, 52),
-            Stroke::new(1.4_f32, Color32::from_rgb(76, 88, 114)),
+            Color32::from_rgb(38, 38, 44),
+            Stroke::new(1.2_f32, Color32::from_rgb(80, 80, 90)),
         );
-        painter.circle_filled(c, rad * 0.62, Color32::from_rgb(20, 24, 34));
-        painter.circle_filled(
-            egui::pos2(c.x + rad * 0.34, c.y - rad * 0.34),
-            1.6,
-            ACCENT_CYAN,
-        );
+        painter.circle_filled(c, rad * 0.58, Color32::from_rgb(24, 24, 28));
+        painter.circle_filled(egui::pos2(c.x + rad * 0.34, c.y - rad * 0.34), 1.5, TEXT_PRIMARY);
         return;
     }
 
     if is_lit {
-        let a_outer = ((lum as f32 / 255.0) * 34.0).clamp(8.0, 34.0) as u8;
-        let a_inner = ((lum as f32 / 255.0) * 72.0).clamp(18.0, 72.0) as u8;
-        painter.rect_filled(
-            kr.expand(3.2),
-            7.0,
-            Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a_outer),
-        );
-        painter.rect_filled(
-            kr.expand(1.3),
-            5.5,
-            Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a_inner),
-        );
+        let a_outer = ((lum as f32 / 255.0) * 32.0).clamp(8.0, 32.0) as u8;
+        let a_inner = ((lum as f32 / 255.0) * 68.0).clamp(16.0, 68.0) as u8;
+        painter.rect_filled(kr.expand(3.0), 6.5, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a_outer));
+        painter.rect_filled(kr.expand(1.2), 5.0, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a_inner));
     }
 
     let base_col = if is_lit {
         Color32::from_rgb(
-            (18 + (rgb[0] as u16 * 185 / 255)) as u8,
-            (21 + (rgb[1] as u16 * 182 / 255)) as u8,
-            (28 + (rgb[2] as u16 * 178 / 255)) as u8,
+            (22 + (rgb[0] as u16 * 185 / 255)) as u8,
+            (22 + (rgb[1] as u16 * 185 / 255)) as u8,
+            (25 + (rgb[2] as u16 * 182 / 255)) as u8,
         )
     } else {
-        Color32::from_rgb(21, 25, 35)
+        Color32::from_rgb(28, 28, 32)
     };
     let rim_col = if is_lit {
         Color32::from_rgba_unmultiplied(
-            rgb[0].saturating_add(55),
-            rgb[1].saturating_add(55),
-            rgb[2].saturating_add(55),
-            180,
+            rgb[0].saturating_add(45),
+            rgb[1].saturating_add(45),
+            rgb[2].saturating_add(45),
+            175,
         )
     } else {
-        Color32::from_rgb(38, 45, 62)
+        Color32::from_rgb(46, 46, 52)
     };
-    painter.rect(kr, 4.8, base_col, Stroke::new(1.0_f32, rim_col));
+    painter.rect(kr, 4.5, base_col, Stroke::new(1.0_f32, rim_col));
 
     let top_rect = egui::Rect::from_min_max(
         egui::pos2(kr.min.x + 2.0, kr.min.y + 1.5),
@@ -356,15 +313,37 @@ fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: b
     if top_rect.width() > 3.0 && top_rect.height() > 3.0 {
         let top_col = if is_lit {
             Color32::from_rgb(
-                (26 + (rgb[0] as u16 * 228 / 255)) as u8,
-                (30 + (rgb[1] as u16 * 224 / 255)) as u8,
-                (38 + (rgb[2] as u16 * 217 / 255)) as u8,
+                (28 + (rgb[0] as u16 * 224 / 255)) as u8,
+                (28 + (rgb[1] as u16 * 224 / 255)) as u8,
+                (31 + (rgb[2] as u16 * 220 / 255)) as u8,
             )
         } else {
-            Color32::from_rgb(28, 33, 46)
+            Color32::from_rgb(35, 35, 40)
         };
-        painter.rect_filled(top_rect, 3.2, top_col);
+        painter.rect_filled(top_rect, 3.0, top_col);
     }
+}
+
+fn nav_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
+    let fill = if selected { ACTIVE_FILL } else { Color32::TRANSPARENT };
+    let text_col = if selected { ACTIVE_TEXT } else { TEXT_SECONDARY };
+    let btn = egui::Button::new(RichText::new(label).size(13.0).strong().color(text_col))
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(6.0))
+        .min_size(Vec2::new(ui.available_width(), 30.0));
+    ui.add(btn).clicked()
+}
+
+fn chip_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
+    let fill = if selected { ACTIVE_FILL } else { SURFACE };
+    let text_col = if selected { ACTIVE_TEXT } else { TEXT_PRIMARY };
+    let stroke = if selected { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER_SUBTLE) };
+    let btn = egui::Button::new(RichText::new(label).size(12.0).color(text_col))
+        .fill(fill)
+        .stroke(stroke)
+        .rounding(Rounding::same(5.0));
+    ui.add(btn).clicked()
 }
 
 struct PrismKeyApp {
@@ -374,6 +353,7 @@ struct PrismKeyApp {
     volume: VolumeController,
     autostart: bool,
     start_minimized_pending: bool,
+    nav: NavSection,
 }
 
 impl PrismKeyApp {
@@ -391,6 +371,7 @@ impl PrismKeyApp {
             volume,
             autostart,
             start_minimized_pending: start_minimized,
+            nav: NavSection::Lighting,
         }
     }
 }
@@ -399,13 +380,11 @@ impl eframe::App for PrismKeyApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(33));
 
-        // If launched at Windows startup with --minimized, hide straight to tray
         if self.start_minimized_pending {
             self.start_minimized_pending = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
 
-        // Minimize to System Tray when user clicks Close (X)
         if ctx.input(|i| i.viewport().close_requested())
             && !self.tray.force_quit.load(Ordering::SeqCst)
         {
@@ -433,585 +412,568 @@ impl eframe::App for PrismKeyApp {
             }
         }
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG_DARK).inner_margin(Margin::same(11.0)))
+        // =====================================================================
+        // Left Studio Navigation Rail
+        // =====================================================================
+        egui::SidePanel::left("nav_rail")
+            .resizable(false)
+            .exact_width(172.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(BG_SIDEBAR)
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .inner_margin(Margin::symmetric(14.0, 16.0)),
+            )
             .show(ctx, |ui| {
-                // =============================================================
-                // 1. Header Bar
-                // =============================================================
+                // Brand
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("PrismKey").size(20.0).strong().color(Color32::WHITE));
-                    ui.label(RichText::new("RGB STUDIO").size(10.0).strong().color(ACCENT_CYAN));
-                    ui.add_space(6.0);
-
-                    let drv_col = if s.driver_status.starts_with("Preview") {
-                        Color32::from_rgb(255, 185, 60)
-                    } else {
-                        Color32::from_rgb(65, 225, 130)
-                    };
-                    status_pill(ui, &s.driver_status, drv_col, Some(&s.driver_tooltip));
-                    status_pill(ui, &s.audio_status, ACCENT_CYAN, Some("Active Windows WASAPI audio source"));
-                    if s.multi_active {
-                        status_pill(ui, "+ OpenRGB", ACCENT_PINK, Some("Mirroring RGB to OpenRGB devices"));
-                    }
-                    if s.is_idle {
-                        status_pill(ui, "IDLE", Color32::from_rgb(255, 190, 70), Some("No audio detected — running idle effect"));
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let pause_bg = if s.paused { ACCENT_PINK } else { ACCENT };
-                        let pause_txt = if s.paused { "Resume" } else { "Pause" };
-                        let btn = egui::Button::new(
-                            RichText::new(pause_txt).size(12.0).strong().color(Color32::WHITE),
-                        )
-                        .fill(pause_bg)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(7.0))
-                        .min_size(Vec2::new(72.0, 26.0));
-                        if ui.add(btn).clicked() {
-                            s.paused = !s.paused;
-                        }
-
-                        let rescan = egui::Button::new(RichText::new("Rescan").size(12.0))
-                            .rounding(Rounding::same(7.0))
-                            .min_size(Vec2::new(64.0, 26.0));
-                        if ui.add(rescan).clicked() {
-                            s.reload_driver = true;
-                        }
-                    });
+                    ui.label(RichText::new("PrismKey").size(18.0).strong().color(TEXT_PRIMARY));
+                    ui.label(RichText::new("1.2").size(11.0).color(TEXT_DIM));
                 });
+                ui.add_space(16.0);
 
-                ui.add_space(7.0);
+                // Navigation Tabs
+                if nav_button(ui, "Lighting", self.nav == NavSection::Lighting) {
+                    self.nav = NavSection::Lighting;
+                }
+                if nav_button(ui, "Hardware", self.nav == NavSection::Hardware) {
+                    self.nav = NavSection::Hardware;
+                }
+                if nav_button(ui, "Audio & Display", self.nav == NavSection::AudioDisplay) {
+                    self.nav = NavSection::AudioDisplay;
+                }
 
-                // =============================================================
-                // 2. Hero Sculpted Keyboard Preview Card
-                // =============================================================
-                card_frame().show(ui, |ui| {
-                    let preview_h = 138.0;
-                    let (rect, _) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), preview_h),
-                        egui::Sense::hover(),
-                    );
-                    let painter = ui.painter();
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(10.0);
 
-                    painter.rect(
-                        rect,
-                        13.0,
-                        Color32::from_rgb(17, 18, 24),
-                        Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
-                    );
-                    let plate = rect.shrink(6.0);
-                    painter.rect(
-                        plate,
-                        8.0,
-                        Color32::from_rgb(7, 8, 11),
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
-                    );
-
-                    if s.cfg.side_mode > 0 {
-                        let sc = s.cfg.side_color;
-                        let strip_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 195);
-                        let glow_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 45);
-                        let sy0 = rect.min.y + 24.0;
-                        let sy1 = rect.max.y - 24.0;
-                        let left_strip = egui::Rect::from_min_max(egui::pos2(rect.min.x + 1.5, sy0), egui::pos2(rect.min.x + 4.0, sy1));
-                        let right_strip = egui::Rect::from_min_max(egui::pos2(rect.max.x - 4.0, sy0), egui::pos2(rect.max.x - 1.5, sy1));
-                        painter.rect_filled(left_strip.expand(2.5), 3.0, glow_col);
-                        painter.rect_filled(right_strip.expand(2.5), 3.0, glow_col);
-                        painter.rect_filled(left_strip, 1.5, strip_col);
-                        painter.rect_filled(right_strip, 1.5, strip_col);
-                    }
-
-                    let cols = s.grid.cols;
-                    let rows = s.grid.rows;
-                    let pad = 11.0;
-                    let gap = 4.0;
-
-                    if cols == 16 && rows == 6 {
-                        let inner_w = (rect.width() - pad * 2.0).max(100.0);
-                        let inner_h = (rect.height() - pad * 2.0).max(60.0);
-                        let unit_w = inner_w / 16.0;
-                        let row_h = (inner_h - gap * 5.0) / 6.0;
-
-                        for k in PHYSICAL_75_KEYS {
-                            let x = rect.min.x + pad + k.x * unit_w + gap * 0.5;
-                            let y = rect.min.y + pad + k.row as f32 * (row_h + gap);
-                            let w = (k.w * unit_w - gap).max(6.0);
-                            let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, row_h));
-                            let rgb = s.grid.get(k.col, k.row);
-                            draw_keycap(painter, kr, rgb, k.is_knob);
-                        }
-                    } else {
-                        let cw = ((rect.width() - pad * 2.0 - gap * (cols - 1) as f32) / cols as f32).max(6.0);
-                        let ch = ((rect.height() - pad * 2.0 - gap * (rows - 1) as f32) / rows as f32).max(6.0);
-                        for c in 0..cols {
-                            for r in 0..rows {
-                                let rgb = s.grid.get(c, r);
-                                let x = rect.min.x + pad + c as f32 * (cw + gap);
-                                let y = rect.min.y + pad + r as f32 * (ch + gap);
-                                let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(cw, ch));
-                                draw_keycap(painter, kr, rgb, false);
-                            }
-                        }
-                    }
-
-                    ui.add_space(5.0);
-
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("BASS").size(10.5).strong().color(TEXT_MUTED));
-                        let bar_w = (ui.available_width() - 52.0).max(60.0);
-                        let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 7.0), egui::Sense::hover());
-                        let p = ui.painter();
-                        p.rect_filled(bar_rect, 3.5, Color32::from_rgb(30, 34, 48));
-                        let fill_w = bar_rect.width() * s.bass.clamp(0.0, 1.0);
-                        if fill_w > 2.0 {
-                            let fill_rect = egui::Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
-                            p.rect_filled(fill_rect, 3.5, if s.is_beat { ACCENT_PINK } else { ACCENT_CYAN });
-                        }
-
-                        ui.add_space(4.0);
-                        let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 13.0), egui::Sense::hover());
-                        let p2 = ui.painter();
-                        let center = egui::pos2(dot_rect.min.x + 6.0, dot_rect.center().y);
-                        if s.is_beat {
-                            p2.circle_filled(center, 6.0, Color32::from_rgba_unmultiplied(244, 63, 130, 75));
-                            p2.circle_filled(center, 3.6, ACCENT_PINK);
-                        } else {
-                            p2.circle_filled(center, 3.6, Color32::from_rgb(52, 58, 76));
-                        }
-                        p2.text(
-                            egui::pos2(dot_rect.min.x + 14.0, dot_rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            "BEAT",
-                            egui::FontId::proportional(10.0),
-                            if s.is_beat { ACCENT_PINK } else { TEXT_MUTED },
+                // Quick Live Audio / HDMI mini readouts right in sidebar
+                let (cur_vol, is_muted) = self.volume.get();
+                let vol_pct = if is_muted { 0 } else { (cur_vol * 100.0).round() as u32 };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Volume").size(11.5).color(TEXT_DIM));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(if is_muted { "Muted".into() } else { format!("{vol_pct}%") })
+                                .size(11.5)
+                                .color(if is_muted { SIGNAL_RED } else { TEXT_PRIMARY }),
                         );
                     });
                 });
-
-                ui.add_space(7.0);
-
-                // =============================================================
-                // 3. Quick Control Bar: Audio/Bluetooth Volume & HDMI Brightness
-                // =============================================================
-                card_frame().show(ui, |ui| {
-                    ui.columns(2, |qcols| {
-                        qcols[0].horizontal(|ui| {
-                            let (cur_vol, is_muted) = self.volume.get();
-                            let mut vol_pct = (cur_vol * 100.0).round() as u32;
-                            let mute_btn = egui::Button::new(
-                                RichText::new(if is_muted { "Muted" } else { "Audio" })
-                                    .size(11.5)
-                                    .strong()
-                                    .color(if is_muted { Color32::WHITE } else { ACCENT_CYAN }),
-                            )
-                            .fill(if is_muted { ACCENT_PINK } else { Color32::from_rgb(24, 30, 44) })
-                            .stroke(Stroke::new(1.0_f32, if is_muted { ACCENT_PINK } else { CARD_BORDER }))
-                            .rounding(Rounding::same(6.0))
-                            .min_size(Vec2::new(54.0, 22.0));
-                            if ui.add(mute_btn).on_hover_text("Click to Mute / Unmute").clicked() {
-                                self.volume.toggle_mute();
-                            }
-
-                            ui.label(
-                                RichText::new(format!("{:3}%", if is_muted { 0 } else { vol_pct }))
-                                    .size(12.0)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            );
-                            ui.spacing_mut().slider_width = (ui.available_width() - 14.0).max(100.0);
-                            if ui.add(egui::Slider::new(&mut vol_pct, 0..=100).show_value(false)).changed() {
-                                self.volume.set_volume(vol_pct as f32 / 100.0);
-                            }
-                        });
-
-                        qcols[1].horizontal(|ui| {
-                            let mon_list = self.monitors.monitors();
-                            ui.label(RichText::new("HDMI").size(11.5).strong().color(Color32::from_rgb(255, 200, 80)));
-                            if let Some(mon) = mon_list.first() {
-                                let mut val = mon.cur;
-                                ui.label(RichText::new(format!("{:3}%", val)).size(12.0).strong().color(Color32::WHITE));
-                                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(90.0);
-                                if ui.add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false)).changed() {
-                                    self.monitors.set_brightness(0, val);
-                                }
-                            } else {
-                                ui.label(RichText::new("No DDC/CI monitor").size(11.5).color(TEXT_MUTED));
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Scan").on_hover_text("Rescan external HDMI/DP monitors").clicked() {
-                                    self.monitors.rescan();
-                                }
-                            });
-                        });
+                let mon_list = self.monitors.monitors();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("HDMI").size(11.5).color(TEXT_DIM));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let htxt = mon_list
+                            .first()
+                            .map(|m| format!("{}%", m.cur))
+                            .unwrap_or_else(|| "N/A".into());
+                        ui.label(RichText::new(htxt).size(11.5).color(TEXT_PRIMARY));
                     });
                 });
 
-                ui.add_space(7.0);
-
-                // =============================================================
-                // 4. Effects & Themes Card
-                // =============================================================
-                card_frame().show(ui, |ui| {
-                    let is_music = s.cfg.effect_tab != "custom";
+                // Bottom Status & Controls
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.horizontal(|ui| {
-                        let tab_music = egui::Button::new(
-                            RichText::new("Music Reactive (15)")
+                        let pause_lbl = if s.paused { "Resume" } else { "Pause" };
+                        let pause_btn = egui::Button::new(
+                            RichText::new(pause_lbl)
                                 .size(12.0)
                                 .strong()
-                                .color(if is_music { Color32::WHITE } else { TEXT_MUTED }),
+                                .color(if s.paused { Color32::WHITE } else { ACTIVE_TEXT }),
                         )
-                        .fill(if is_music { ACCENT } else { Color32::from_rgb(24, 27, 37) })
-                        .stroke(Stroke::new(1.0_f32, if is_music { ACCENT_CYAN } else { CARD_BORDER }))
-                        .rounding(Rounding::same(6.5))
-                        .min_size(Vec2::new(142.0, 24.0));
-                        if ui.add(tab_music).clicked() {
-                            s.cfg.effect_tab = "music".into();
-                            changed = true;
+                        .fill(if s.paused { SIGNAL_RED } else { ACTIVE_FILL })
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(5.0))
+                        .min_size(Vec2::new(72.0, 28.0));
+                        if ui.add(pause_btn).clicked() {
+                            s.paused = !s.paused;
                         }
 
-                        let tab_custom = egui::Button::new(
-                            RichText::new("Custom / No-Music (13)")
-                                .size(12.0)
-                                .strong()
-                                .color(if !is_music { Color32::WHITE } else { TEXT_MUTED }),
-                        )
-                        .fill(if !is_music { Color32::from_rgb(138, 86, 255) } else { Color32::from_rgb(24, 27, 37) })
-                        .stroke(Stroke::new(1.0_f32, if !is_music { ACCENT_PINK } else { CARD_BORDER }))
-                        .rounding(Rounding::same(6.5))
-                        .min_size(Vec2::new(158.0, 24.0));
-                        if ui.add(tab_custom).clicked() {
-                            s.cfg.effect_tab = "custom".into();
-                            changed = true;
+                        let rescan_btn = egui::Button::new(RichText::new("Rescan").size(12.0))
+                            .rounding(Rounding::same(5.0))
+                            .min_size(Vec2::new(64.0, 28.0));
+                        if ui.add(rescan_btn).clicked() {
+                            s.reload_driver = true;
                         }
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let hint = if is_music {
-                                match s.cfg.idle_mode.as_str() {
-                                    "off" => "Idle -> Turn Off".to_string(),
-                                    "none" => "Idle -> Disabled".to_string(),
-                                    _ => format!("Idle -> {}", mode_label(&s.cfg.custom_mode)),
-                                }
-                            } else {
-                                "Standalone (no audio needed)".to_string()
-                            };
-                            ui.label(RichText::new(hint).size(11.0).color(TEXT_MUTED));
-                        });
                     });
 
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
 
-                    let cats = if is_music { MUSIC_CATEGORIES } else { CUSTOM_CATEGORIES };
-                    egui::Grid::new("effect_categories_grid")
-                        .num_columns(2)
-                        .spacing([8.0, 4.0])
-                        .show(ui, |ui| {
-                            for &(cat_name, cat_modes) in cats {
-                                ui.label(
-                                    RichText::new(cat_name)
-                                        .size(11.0)
-                                        .strong()
-                                        .color(if is_music { ACCENT_CYAN } else { Color32::from_rgb(185, 140, 255) }),
-                                );
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(4.5, 4.0);
-                                    for &m in cat_modes {
-                                        let active = if is_music { s.cfg.mode == m } else { s.cfg.custom_mode == m };
-                                        let active_bg = if is_music { ACCENT } else { Color32::from_rgb(138, 86, 255) };
-                                        let btn = egui::Button::new(
-                                            RichText::new(mode_label(m)).size(11.5).color(if active {
-                                                Color32::WHITE
-                                            } else {
-                                                Color32::from_rgb(200, 208, 224)
-                                            }),
-                                        )
-                                        .fill(if active { active_bg } else { Color32::from_rgb(26, 29, 40) })
-                                        .stroke(Stroke::new(
-                                            1.0_f32,
-                                            if active {
-                                                if is_music { ACCENT_CYAN } else { ACCENT_PINK }
-                                            } else {
-                                                Color32::from_rgb(42, 46, 62)
-                                            },
-                                        ))
-                                        .rounding(Rounding::same(6.0));
-                                        if ui.add(btn).clicked() {
-                                            if is_music {
-                                                s.cfg.mode = m.to_string();
-                                            } else {
-                                                s.cfg.custom_mode = m.to_string();
-                                            }
-                                            s.cfg.auto_cycle = false;
-                                            changed = true;
-                                        }
-                                    }
-                                });
-                                ui.end_row();
-                            }
-                        });
+                    // Hardware connection status
+                    let connected = !s.driver_status.starts_with("Preview");
+                    ui.label(RichText::new(&s.audio_status).size(11.0).color(TEXT_DIM));
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
+                        let dot = if !connected {
+                            SIGNAL_AMBER
+                        } else if s.is_idle {
+                            TEXT_DIM
+                        } else {
+                            SIGNAL_GREEN
+                        };
+                        ui.painter().circle_filled(r.center(), 3.2, dot);
+                        ui.label(RichText::new(&s.driver_status).size(11.5).color(TEXT_PRIMARY))
+                            .on_hover_text(&s.driver_tooltip);
+                    });
+                });
+            });
 
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("THEMES").size(10.5).strong().color(TEXT_MUTED));
-                        ui.add_space(2.0);
-                        for &t in THEMES {
-                            let active = s.cfg.theme == t;
-                            let sw = theme_swatch(t, s.cfg.custom_color);
-                            let btn = egui::Button::new(
-                                RichText::new(t).size(11.5).color(if active {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::from_rgb(190, 198, 216)
-                                }),
-                            )
-                            .fill(if active { Color32::from_rgb(36, 40, 56) } else { Color32::from_rgb(23, 26, 36) })
-                            .stroke(Stroke::new(
-                                if active { 1.5_f32 } else { 1.0_f32 },
-                                if active { sw } else { Color32::from_rgb(42, 46, 62) },
-                            ))
-                            .rounding(Rounding::same(12.0));
-                            if ui.add(btn).clicked() {
-                                s.cfg.theme = t.to_string();
+        // =====================================================================
+        // Right Main Stage
+        // =====================================================================
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG_MAIN).inner_margin(Margin::same(18.0)))
+            .show(ctx, |ui| {
+                // Hero Keyboard Preview (cleanly framed, zero double-boxes)
+                let preview_h = 156.0;
+                let (rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), preview_h),
+                    egui::Sense::hover(),
+                );
+                let painter = ui.painter();
+
+                painter.rect(
+                    rect,
+                    12.0,
+                    Color32::from_rgb(16, 16, 19),
+                    Stroke::new(1.2_f32, Color32::from_rgb(52, 52, 60)),
+                );
+                let plate = rect.shrink(6.0);
+                painter.rect(
+                    plate,
+                    7.0,
+                    Color32::from_rgb(9, 9, 11),
+                    Stroke::new(1.0_f32, Color32::from_rgb(28, 28, 33)),
+                );
+
+                if s.cfg.side_mode > 0 {
+                    let sc = s.cfg.side_color;
+                    let strip_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 200);
+                    let glow_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 40);
+                    let sy0 = rect.min.y + 26.0;
+                    let sy1 = rect.max.y - 26.0;
+                    let ls = egui::Rect::from_min_max(egui::pos2(rect.min.x + 1.5, sy0), egui::pos2(rect.min.x + 4.0, sy1));
+                    let rs = egui::Rect::from_min_max(egui::pos2(rect.max.x - 4.0, sy0), egui::pos2(rect.max.x - 1.5, sy1));
+                    painter.rect_filled(ls.expand(2.5), 3.0, glow_col);
+                    painter.rect_filled(rs.expand(2.5), 3.0, glow_col);
+                    painter.rect_filled(ls, 1.5, strip_col);
+                    painter.rect_filled(rs, 1.5, strip_col);
+                }
+
+                let cols = s.grid.cols;
+                let rows = s.grid.rows;
+                let pad = 12.0;
+                let gap = 4.0;
+                if cols == 16 && rows == 6 {
+                    let inner_w = (rect.width() - pad * 2.0).max(100.0);
+                    let inner_h = (rect.height() - pad * 2.0).max(60.0);
+                    let unit_w = inner_w / 16.0;
+                    let row_h = (inner_h - gap * 5.0) / 6.0;
+                    for k in PHYSICAL_75_KEYS {
+                        let x = rect.min.x + pad + k.x * unit_w + gap * 0.5;
+                        let y = rect.min.y + pad + k.row as f32 * (row_h + gap);
+                        let w = (k.w * unit_w - gap).max(6.0);
+                        let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, row_h));
+                        draw_keycap(painter, kr, s.grid.get(k.col, k.row), k.is_knob);
+                    }
+                } else {
+                    let cw = ((rect.width() - pad * 2.0 - gap * (cols - 1) as f32) / cols as f32).max(6.0);
+                    let ch = ((rect.height() - pad * 2.0 - gap * (rows - 1) as f32) / rows as f32).max(6.0);
+                    for c in 0..cols {
+                        for r in 0..rows {
+                            let x = rect.min.x + pad + c as f32 * (cw + gap);
+                            let y = rect.min.y + pad + r as f32 * (ch + gap);
+                            let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(cw, ch));
+                            draw_keycap(painter, kr, s.grid.get(c, r), false);
+                        }
+                    }
+                }
+
+                // Razor-thin 3px audio signal meter right below keyboard
+                ui.add_space(6.0);
+                let (m_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), egui::Sense::hover());
+                let mp = ui.painter();
+                mp.rect_filled(m_rect, 1.5, Color32::from_rgb(36, 36, 42));
+                let fw = m_rect.width() * s.bass.clamp(0.0, 1.0);
+                if fw > 2.0 {
+                    let col = if s.is_beat { SIGNAL_AMBER } else { TEXT_PRIMARY };
+                    mp.rect_filled(egui::Rect::from_min_size(m_rect.min, Vec2::new(fw, 3.0)), 1.5, col);
+                }
+
+                ui.add_space(14.0);
+
+                // =============================================================
+                // Active Section Content
+                // =============================================================
+                match self.nav {
+                    NavSection::Lighting => {
+                        let is_music = s.cfg.effect_tab != "custom";
+                        ui.horizontal(|ui| {
+                            if chip_button(ui, "Music Reactive (15)", is_music) {
+                                s.cfg.effect_tab = "music".into();
                                 changed = true;
                             }
-                        }
-                        if ui.color_edit_button_srgb(&mut s.cfg.custom_color).changed() {
-                            s.cfg.theme = "custom".into();
-                            changed = true;
-                        }
-                    });
-                });
-
-                ui.add_space(7.0);
-
-                // =============================================================
-                // 5. Equal-Height 3-Column Bottom Cards (Zero Dead Space!)
-                // =============================================================
-                let col_min_h = 188.0;
-                ui.columns(3, |cols_ui| {
-                    // Column 1: Tuning & Audio
-                    card_frame().show(&mut cols_ui[0], |ui| {
-                        ui.set_min_height(col_min_h);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("TUNING & AUDIO").size(10.5).strong().color(TEXT_MUTED));
+                            if chip_button(ui, "Standalone / No-Music (13)", !is_music) {
+                                s.cfg.effect_tab = "custom".into();
+                                changed = true;
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let reset_all = egui::Button::new(RichText::new("Reset").size(10.5).color(TEXT_MUTED))
-                                    .fill(Color32::from_rgb(26, 29, 40))
-                                    .stroke(Stroke::new(1.0_f32, CARD_BORDER))
-                                    .rounding(Rounding::same(5.0));
-                                if ui.add(reset_all).on_hover_text("Reset all tuning sliders to default").clicked() {
-                                    s.cfg.brightness = 0.85;
-                                    s.cfg.sensitivity = 1.15;
-                                    s.cfg.speed = 1.0;
-                                    s.cfg.smoothing = 0.65;
-                                    changed = true;
-                                }
+                                let hint = if is_music {
+                                    match s.cfg.idle_mode.as_str() {
+                                        "off" => "When silent: Turn off".to_string(),
+                                        "none" => "When silent: Stay active".to_string(),
+                                        _ => format!("When silent: {}", mode_label(&s.cfg.custom_mode)),
+                                    }
+                                } else {
+                                    "Runs continuously without audio".to_string()
+                                };
+                                ui.label(RichText::new(hint).size(11.5).color(TEXT_DIM));
                             });
                         });
-                        ui.add_space(5.0);
 
-                        egui::Grid::new("tuning_grid")
+                        ui.add_space(10.0);
+
+                        let cats = if is_music { MUSIC_CATEGORIES } else { CUSTOM_CATEGORIES };
+                        egui::Grid::new("lighting_cats")
                             .num_columns(2)
-                            .spacing([6.0, 6.0])
+                            .spacing([12.0, 6.0])
                             .show(ui, |ui| {
-                                ui.label(RichText::new(format!("Bright {}%", (s.cfg.brightness * 100.0) as i32)).size(11.5));
-                                if ui.add(egui::Slider::new(&mut s.cfg.brightness, 0.1..=1.0).show_value(false)).changed() {
-                                    changed = true;
-                                }
-                                ui.end_row();
-
-                                ui.label(RichText::new(format!("Sens {:.2}x", s.cfg.sensitivity)).size(11.5));
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    if ui.add(egui::Slider::new(&mut s.cfg.sensitivity, 0.2..=3.5).show_value(false)).changed() {
-                                        changed = true;
-                                    }
-                                    if ui.small_button("Def").on_hover_text("Default: 1.15x").clicked() {
-                                        s.cfg.sensitivity = 1.15;
-                                        changed = true;
-                                    }
-                                });
-                                ui.end_row();
-
-                                ui.label(RichText::new(format!("Speed {:.2}x", s.cfg.speed)).size(11.5));
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    if ui.add(egui::Slider::new(&mut s.cfg.speed, 0.25..=2.5).show_value(false)).changed() {
-                                        changed = true;
-                                    }
-                                    if ui.small_button("Def").on_hover_text("Default: 1.00x").clicked() {
-                                        s.cfg.speed = 1.0;
-                                        changed = true;
-                                    }
-                                });
-                                ui.end_row();
-
-                                ui.label(RichText::new(format!("Smooth {}%", (s.cfg.smoothing * 100.0) as i32)).size(11.5));
-                                if ui.add(egui::Slider::new(&mut s.cfg.smoothing, 0.35..=0.92).show_value(false)).changed() {
-                                    changed = true;
-                                }
-                                ui.end_row();
-
-                                ui.label(RichText::new("No Music:").size(11.5));
-                                egui::ComboBox::from_id_salt("idle_cb")
-                                    .width(108.0)
-                                    .selected_text(idle_label(&s.cfg.idle_mode))
-                                    .show_ui(ui, |ui| {
-                                        for &im in IDLE_MODES {
-                                            if ui.selectable_value(&mut s.cfg.idle_mode, im.to_string(), idle_label(im)).changed() {
+                                for &(cat_name, cat_modes) in cats {
+                                    ui.label(RichText::new(cat_name).size(12.0).color(TEXT_DIM));
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+                                        for &m in cat_modes {
+                                            let active = if is_music { s.cfg.mode == m } else { s.cfg.custom_mode == m };
+                                            if chip_button(ui, mode_label(m), active) {
+                                                if is_music {
+                                                    s.cfg.mode = m.to_string();
+                                                } else {
+                                                    s.cfg.custom_mode = m.to_string();
+                                                }
+                                                s.cfg.auto_cycle = false;
                                                 changed = true;
                                             }
                                         }
                                     });
-                                ui.end_row();
+                                    ui.end_row();
+                                }
                             });
 
-                        ui.add_space(4.0);
-                        if ui.checkbox(&mut s.cfg.use_mic, RichText::new("Use Microphone").size(11.5)).changed() {
-                            s.reload_audio = true;
-                            changed = true;
-                        }
-                    });
-
-                    // Column 2: Hardware, Overlays & Startup
-                    card_frame().show(&mut cols_ui[1], |ui| {
-                        ui.set_min_height(col_min_h);
-                        ui.label(RichText::new("HARDWARE & SYSTEM").size(10.5).strong().color(TEXT_MUTED));
-                        ui.add_space(5.0);
-
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Driver:").size(11.5));
-                            egui::ComboBox::from_id_salt("drv_cb")
-                                .width(115.0)
-                                .selected_text(&s.cfg.driver)
-                                .show_ui(ui, |ui| {
-                                    for &d in DRIVERS {
-                                        if ui.selectable_value(&mut s.cfg.driver, d.to_string(), d).changed() {
-                                            s.reload_driver = true;
-                                            changed = true;
-                                        }
-                                    }
-                                });
+                        ui.add_space(10.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Palette").size(12.0).color(TEXT_DIM));
+                            ui.add_space(6.0);
+                            for &t in THEMES {
+                                if chip_button(ui, t, s.cfg.theme == t) {
+                                    s.cfg.theme = t.to_string();
+                                    changed = true;
+                                }
+                            }
+                            if ui.color_edit_button_srgb(&mut s.cfg.custom_color).changed() {
+                                s.cfg.theme = "custom".into();
+                                changed = true;
+                            }
                         });
 
-                        ui.add_space(5.0);
-                        if ui.checkbox(&mut s.cfg.auto_cycle, RichText::new("Auto-Cycle Effects (20s)").size(11.5)).changed() {
-                            changed = true;
-                        }
-                        if ui.checkbox(&mut s.cfg.typing_ripple, RichText::new("Typing Ripple Overlay").size(11.5)).changed() {
-                            changed = true;
-                        }
-                        if ui.checkbox(&mut s.cfg.sys_monitor_frow, RichText::new("F-Row CPU (F1-6) / RAM (F7-12)").size(11.5)).changed() {
-                            changed = true;
-                        }
-                        if ui.checkbox(&mut s.cfg.pure_black_bg, RichText::new("Pure Black BG (No Backlight)").size(11.5)).changed() {
-                            changed = true;
-                        }
-                        if ui.checkbox(&mut s.cfg.multi_openrgb_sync, RichText::new("Multi-Device OpenRGB Sync").size(11.5)).changed() {
-                            s.reload_multi = true;
-                            changed = true;
-                        }
-                        if ui
-                            .checkbox(&mut self.autostart, RichText::new("Start with Windows (Tray)").size(11.5).color(ACCENT_CYAN))
-                            .on_hover_text("Automatically launch PrismKey minimized to System Tray at Windows login")
-                            .changed()
-                        {
-                            let ok = startup::set_autostart(self.autostart);
-                            if !ok {
-                                self.autostart = startup::is_autostart_enabled();
-                            }
-                        }
-                    });
-
-                    // Column 3: Connected Device Info + Side Lights (USB-C)
-                    card_frame().show(&mut cols_ui[2], |ui| {
-                        ui.set_min_height(col_min_h);
-                        ui.label(RichText::new("CONNECTED DEVICE").size(10.5).strong().color(TEXT_MUTED));
-                        ui.add_space(4.0);
-
-                        let di = &s.driver_info;
-                        egui::Grid::new("dev_info_grid")
-                            .num_columns(2)
-                            .spacing([8.0, 2.5])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("Model").size(11.0).color(TEXT_MUTED));
-                                ui.label(RichText::new(format!("{} - {}", di.vendor, di.product)).size(11.0).strong().color(Color32::WHITE));
-                                ui.end_row();
-
-                                ui.label(RichText::new("Link").size(11.0).color(TEXT_MUTED));
-                                ui.label(RichText::new(&di.connection).size(11.0).color(Color32::from_rgb(90, 230, 150)));
-                                ui.end_row();
-
-                                ui.label(RichText::new("ID / FW").size(11.0).color(TEXT_MUTED));
-                                ui.label(RichText::new(format!("{}  |  FW {}", di.vid_pid, di.firmware)).size(11.0).color(Color32::from_rgb(205, 212, 228)));
-                                ui.end_row();
-
-                                ui.label(RichText::new("Matrix").size(11.0).color(TEXT_MUTED));
-                                ui.label(RichText::new(format!("{}  |  SN: {}", di.matrix, di.serial)).size(11.0).color(Color32::from_rgb(185, 195, 215)));
-                                ui.end_row();
-                            });
-
-                        ui.add_space(5.0);
+                        ui.add_space(12.0);
                         ui.separator();
-                        ui.add_space(4.0);
-                        ui.label(RichText::new("SIDE LIGHTS (USB-C)").size(10.5).strong().color(TEXT_MUTED));
-                        ui.add_space(3.0);
+                        ui.add_space(10.0);
 
-                        let side_labels = ["Off", "Flow", "Breathe", "Static", "Neon"];
-                        let cur_side = side_labels.get(s.cfg.side_mode as usize).copied().unwrap_or("Flow");
-                        ui.horizontal(|ui| {
-                            egui::ComboBox::from_id_salt("side_mode_cb")
-                                .width(78.0)
-                                .selected_text(cur_side)
-                                .show_ui(ui, |ui| {
-                                    for (idx, &lbl) in side_labels.iter().enumerate() {
-                                        if ui.selectable_value(&mut s.cfg.side_mode, idx as u8, lbl).changed() {
+                        // Clean 2-column Tuning Sliders
+                        ui.columns(2, |c| {
+                            egui::Grid::new("tune_left")
+                                .num_columns(2)
+                                .spacing([10.0, 8.0])
+                                .show(&mut c[0], |ui| {
+                                    ui.label(RichText::new(format!("Brightness  {}%", (s.cfg.brightness * 100.0) as i32)).size(12.0).color(TEXT_SECONDARY));
+                                    if ui.add(egui::Slider::new(&mut s.cfg.brightness, 0.1..=1.0).show_value(false)).changed() {
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    ui.label(RichText::new(format!("Sensitivity  {:.2}x", s.cfg.sensitivity)).size(12.0).color(TEXT_SECONDARY));
+                                    ui.horizontal(|ui| {
+                                        if ui.add(egui::Slider::new(&mut s.cfg.sensitivity, 0.2..=3.5).show_value(false)).changed() {
                                             changed = true;
                                         }
-                                    }
+                                        if ui.small_button("1.15").on_hover_text("Reset sensitivity").clicked() {
+                                            s.cfg.sensitivity = 1.15;
+                                            changed = true;
+                                        }
+                                    });
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("When silent").size(12.0).color(TEXT_SECONDARY));
+                                    egui::ComboBox::from_id_salt("idle_cb")
+                                        .width(148.0)
+                                        .selected_text(idle_label(&s.cfg.idle_mode))
+                                        .show_ui(ui, |ui| {
+                                            for &im in IDLE_MODES {
+                                                if ui.selectable_value(&mut s.cfg.idle_mode, im.to_string(), idle_label(im)).changed() {
+                                                    changed = true;
+                                                }
+                                            }
+                                        });
+                                    ui.end_row();
                                 });
-                            if ui.color_edit_button_srgb(&mut s.cfg.side_color).changed() {
-                                changed = true;
-                            }
-                            let apply_btn = egui::Button::new(RichText::new("Apply").size(11.5).strong().color(Color32::WHITE))
-                                .fill(ACCENT)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(6.0));
-                            if ui.add(apply_btn).clicked() {
-                                s.apply_side_light = true;
-                                changed = true;
-                            }
+
+                            egui::Grid::new("tune_right")
+                                .num_columns(2)
+                                .spacing([10.0, 8.0])
+                                .show(&mut c[1], |ui| {
+                                    ui.label(RichText::new(format!("Speed  {:.2}x", s.cfg.speed)).size(12.0).color(TEXT_SECONDARY));
+                                    ui.horizontal(|ui| {
+                                        if ui.add(egui::Slider::new(&mut s.cfg.speed, 0.25..=2.5).show_value(false)).changed() {
+                                            changed = true;
+                                        }
+                                        if ui.small_button("1.00").on_hover_text("Reset speed").clicked() {
+                                            s.cfg.speed = 1.0;
+                                            changed = true;
+                                        }
+                                    });
+                                    ui.end_row();
+
+                                    ui.label(RichText::new(format!("Smoothing  {}%", (s.cfg.smoothing * 100.0) as i32)).size(12.0).color(TEXT_SECONDARY));
+                                    if ui.add(egui::Slider::new(&mut s.cfg.smoothing, 0.35..=0.92).show_value(false)).changed() {
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("Background").size(12.0).color(TEXT_SECONDARY));
+                                    ui.horizontal(|ui| {
+                                        if ui.checkbox(&mut s.cfg.pure_black_bg, "Pure black").changed() {
+                                            changed = true;
+                                        }
+                                        if ui.small_button("Reset all").clicked() {
+                                            s.cfg.brightness = 0.85;
+                                            s.cfg.sensitivity = 1.15;
+                                            s.cfg.speed = 1.0;
+                                            s.cfg.smoothing = 0.65;
+                                            changed = true;
+                                        }
+                                    });
+                                    ui.end_row();
+                                });
                         });
+                    }
 
-                        ui.add_space(3.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Spd {}", s.cfg.side_speed)).size(11.0).color(TEXT_MUTED));
-                            ui.spacing_mut().slider_width = 72.0;
-                            if ui.add(egui::Slider::new(&mut s.cfg.side_speed, 0..=4).show_value(false)).changed() {
+                    NavSection::Hardware => {
+                        ui.columns(2, |c| {
+                            // Left: Connected Device Info + Driver
+                            c[0].label(RichText::new("Connected Keyboard").size(13.0).strong().color(TEXT_PRIMARY));
+                            c[0].add_space(6.0);
+                            let di = s.driver_info.clone();
+                            egui::Grid::new("hw_specs")
+                                .num_columns(2)
+                                .spacing([14.0, 5.0])
+                                .show(&mut c[0], |ui| {
+                                    ui.label(RichText::new("Model").size(12.0).color(TEXT_DIM));
+                                    ui.label(RichText::new(format!("{} - {}", di.vendor, di.product)).size(12.0).color(TEXT_PRIMARY));
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("Connection").size(12.0).color(TEXT_DIM));
+                                    ui.label(RichText::new(&di.connection).size(12.0).color(SIGNAL_GREEN));
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("VID : PID").size(12.0).color(TEXT_DIM));
+                                    ui.label(RichText::new(&di.vid_pid).size(12.0).color(TEXT_PRIMARY));
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("Firmware").size(12.0).color(TEXT_DIM));
+                                    ui.label(RichText::new(&di.firmware).size(12.0).color(TEXT_PRIMARY));
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("Matrix").size(12.0).color(TEXT_DIM));
+                                    ui.label(RichText::new(&di.matrix).size(12.0).color(TEXT_PRIMARY));
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("Serial").size(12.0).color(TEXT_DIM));
+                                    ui.label(RichText::new(&di.serial).size(12.0).color(TEXT_SECONDARY));
+                                    ui.end_row();
+
+                                    ui.label(RichText::new("Driver").size(12.0).color(TEXT_DIM));
+                                    egui::ComboBox::from_id_salt("drv_cb")
+                                        .width(135.0)
+                                        .selected_text(&s.cfg.driver)
+                                        .show_ui(ui, |ui| {
+                                            for &d in DRIVERS {
+                                                if ui.selectable_value(&mut s.cfg.driver, d.to_string(), d).changed() {
+                                                    s.reload_driver = true;
+                                                    changed = true;
+                                                }
+                                            }
+                                        });
+                                    ui.end_row();
+                                });
+
+                            // Right: Overlays, System & Side Lights
+                            c[1].label(RichText::new("Overlays & System").size(13.0).strong().color(TEXT_PRIMARY));
+                            c[1].add_space(6.0);
+                            if c[1].checkbox(&mut s.cfg.auto_cycle, "Auto-cycle effects every 20s").changed() {
                                 changed = true;
                             }
-                            ui.label(RichText::new(format!("Brt {}", s.cfg.side_brightness)).size(11.0).color(TEXT_MUTED));
-                            if ui.add(egui::Slider::new(&mut s.cfg.side_brightness, 0..=4).show_value(false)).changed() {
+                            if c[1].checkbox(&mut s.cfg.typing_ripple, "Typing ripple overlay").changed() {
                                 changed = true;
                             }
+                            if c[1].checkbox(&mut s.cfg.sys_monitor_frow, "F-row system monitor (F1-6 CPU, F7-12 RAM)").changed() {
+                                changed = true;
+                            }
+                            if c[1].checkbox(&mut s.cfg.multi_openrgb_sync, "Mirror RGB to OpenRGB devices").changed() {
+                                s.reload_multi = true;
+                                changed = true;
+                            }
+                            if c[1]
+                                .checkbox(&mut self.autostart, "Start with Windows (minimized to tray)")
+                                .changed()
+                            {
+                                if !startup::set_autostart(self.autostart) {
+                                    self.autostart = startup::is_autostart_enabled();
+                                }
+                            }
+
+                            c[1].add_space(10.0);
+                            c[1].separator();
+                            c[1].add_space(8.0);
+                            c[1].label(RichText::new("Side Lights (USB-C)").size(13.0).strong().color(TEXT_PRIMARY));
+                            c[1].add_space(5.0);
+
+                            let side_labels = ["Off", "Flow", "Breathe", "Static", "Neon"];
+                            let cur_side = side_labels.get(s.cfg.side_mode as usize).copied().unwrap_or("Flow");
+                            c[1].horizontal(|ui| {
+                                egui::ComboBox::from_id_salt("side_mode_cb")
+                                    .width(88.0)
+                                    .selected_text(cur_side)
+                                    .show_ui(ui, |ui| {
+                                        for (idx, &lbl) in side_labels.iter().enumerate() {
+                                            if ui.selectable_value(&mut s.cfg.side_mode, idx as u8, lbl).changed() {
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                if ui.color_edit_button_srgb(&mut s.cfg.side_color).changed() {
+                                    changed = true;
+                                }
+                                let apply = egui::Button::new(RichText::new("Apply").size(12.0).strong().color(ACTIVE_TEXT))
+                                    .fill(ACTIVE_FILL)
+                                    .stroke(Stroke::NONE)
+                                    .rounding(Rounding::same(5.0));
+                                if ui.add(apply).clicked() {
+                                    s.apply_side_light = true;
+                                    changed = true;
+                                }
+                            });
+                            c[1].horizontal(|ui| {
+                                ui.label(RichText::new(format!("Speed {}", s.cfg.side_speed)).size(11.5).color(TEXT_SECONDARY));
+                                ui.spacing_mut().slider_width = 80.0;
+                                if ui.add(egui::Slider::new(&mut s.cfg.side_speed, 0..=4).show_value(false)).changed() {
+                                    changed = true;
+                                }
+                                ui.label(RichText::new(format!("Bright {}", s.cfg.side_brightness)).size(11.5).color(TEXT_SECONDARY));
+                                if ui.add(egui::Slider::new(&mut s.cfg.side_brightness, 0..=4).show_value(false)).changed() {
+                                    changed = true;
+                                }
+                            });
                         });
-                    });
-                });
+                    }
 
-                ui.add_space(6.0);
+                    NavSection::AudioDisplay => {
+                        ui.label(RichText::new("Audio & External Display").size(13.5).strong().color(TEXT_PRIMARY));
+                        ui.add_space(10.0);
 
-                // =============================================================
-                // 6. Footer Hotkeys Bar
-                // =============================================================
-                ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new(
-                            "Hotkeys:  Ctrl+Alt+Left/Right Effect  |  Ctrl+Alt+T Theme  |  Ctrl+Alt+Up/Down KB Bright  |  Fn+F1/F2 HDMI Bright  |  Ctrl+Alt+P Pause",
-                        )
-                        .size(11.0)
-                        .color(TEXT_MUTED),
-                    );
-                });
+                        egui::Grid::new("audio_disp_grid")
+                            .num_columns(3)
+                            .spacing([14.0, 12.0])
+                            .show(ui, |ui| {
+                                // Volume row
+                                let (cur_vol, is_muted) = self.volume.get();
+                                let mut vol_pct = (cur_vol * 100.0).round() as u32;
+                                ui.label(RichText::new("Master Volume").size(12.5).color(TEXT_SECONDARY));
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().slider_width = 320.0;
+                                    if ui.add(egui::Slider::new(&mut vol_pct, 0..=100).show_value(false)).changed() {
+                                        self.volume.set_volume(vol_pct as f32 / 100.0);
+                                    }
+                                    ui.label(
+                                        RichText::new(format!("{:3}%", if is_muted { 0 } else { vol_pct }))
+                                            .size(12.5)
+                                            .strong()
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                });
+                                let m_btn = egui::Button::new(
+                                    RichText::new(if is_muted { "Unmute" } else { "Mute" })
+                                        .size(12.0)
+                                        .color(if is_muted { Color32::WHITE } else { TEXT_PRIMARY }),
+                                )
+                                .fill(if is_muted { SIGNAL_RED } else { SURFACE })
+                                .rounding(Rounding::same(5.0))
+                                .min_size(Vec2::new(68.0, 24.0));
+                                if ui.add(m_btn).clicked() {
+                                    self.volume.toggle_mute();
+                                }
+                                ui.end_row();
+
+                                // HDMI Monitor row
+                                let mon_list = self.monitors.monitors();
+                                ui.label(RichText::new("HDMI Brightness").size(12.5).color(TEXT_SECONDARY));
+                                if let Some(mon) = mon_list.first() {
+                                    let mut val = mon.cur;
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().slider_width = 320.0;
+                                        if ui.add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false)).changed() {
+                                            self.monitors.set_brightness(0, val);
+                                        }
+                                        ui.label(RichText::new(format!("{:3}%", val)).size(12.5).strong().color(TEXT_PRIMARY));
+                                    });
+                                } else {
+                                    ui.label(RichText::new("No DDC/CI external monitor detected").size(12.0).color(TEXT_DIM));
+                                }
+                                if ui.add(egui::Button::new("Rescan").min_size(Vec2::new(68.0, 24.0))).clicked() {
+                                    self.monitors.rescan();
+                                }
+                                ui.end_row();
+
+                                // Audio capture source
+                                ui.label(RichText::new("Audio Input").size(12.5).color(TEXT_SECONDARY));
+                                if ui.checkbox(&mut s.cfg.use_mic, "Capture from Microphone instead of System Audio").changed() {
+                                    s.reload_audio = true;
+                                    changed = true;
+                                }
+                                ui.label("");
+                                ui.end_row();
+                            });
+
+                        ui.add_space(16.0);
+                        ui.separator();
+                        ui.add_space(10.0);
+
+                        ui.label(RichText::new("Global Shortcuts").size(12.5).strong().color(TEXT_PRIMARY));
+                        ui.add_space(6.0);
+                        egui::Grid::new("hk_grid")
+                            .num_columns(4)
+                            .spacing([16.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Ctrl + Alt + Left / Right").size(11.5).color(TEXT_PRIMARY));
+                                ui.label(RichText::new("Previous / Next effect").size(11.5).color(TEXT_DIM));
+                                ui.label(RichText::new("Ctrl + Alt + T").size(11.5).color(TEXT_PRIMARY));
+                                ui.label(RichText::new("Next palette").size(11.5).color(TEXT_DIM));
+                                ui.end_row();
+
+                                ui.label(RichText::new("Ctrl + Alt + Up / Down").size(11.5).color(TEXT_PRIMARY));
+                                ui.label(RichText::new("Keyboard brightness").size(11.5).color(TEXT_DIM));
+                                ui.label(RichText::new("Ctrl + Alt + P").size(11.5).color(TEXT_PRIMARY));
+                                ui.label(RichText::new("Pause / Resume").size(11.5).color(TEXT_DIM));
+                                ui.end_row();
+
+                                ui.label(RichText::new("Fn + F1 / F2").size(11.5).color(TEXT_PRIMARY));
+                                ui.label(RichText::new("HDMI brightness (-/+5%)").size(11.5).color(TEXT_DIM));
+                                ui.label(RichText::new("Close window (X)").size(11.5).color(TEXT_PRIMARY));
+                                ui.label(RichText::new("Minimize to tray").size(11.5).color(TEXT_DIM));
+                                ui.end_row();
+                            });
+                    }
+                }
             });
 
         if changed {
@@ -1030,8 +992,8 @@ fn main() -> eframe::Result<()> {
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([940.0, 650.0])
-            .with_min_inner_size([880.0, 620.0])
+            .with_inner_size([880.0, 520.0])
+            .with_min_inner_size([820.0, 490.0])
             .with_icon(create_window_icon()),
         ..Default::default()
     };
