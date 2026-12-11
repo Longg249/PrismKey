@@ -4,14 +4,76 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use windows::core::{GUID, PCWSTR};
 use windows::Win32::Media::Audio::{
     eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX,
+    MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    DEVICE_STATE_ACTIVE, WAVEFORMATEX,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
-    COINIT_MULTITHREADED,
+    COINIT_MULTITHREADED, STGM_READ,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+
+const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+    pid: 14,
+};
+
+#[derive(Clone, Debug)]
+pub struct AudioDeviceItem {
+    pub id: String,
+    pub name: String,
+}
+
+pub fn enumerate_audio_devices(use_mic: bool) -> Vec<AudioDeviceItem> {
+    let mut out = Vec::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if let Ok(enumerator) =
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        {
+            let flow = if use_mic { eCapture } else { eRender };
+            if let Ok(col) = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) {
+                let count = col.GetCount().unwrap_or(0);
+                for i in 0..count {
+                    if let Ok(dev) = col.Item(i) {
+                        let id = dev
+                            .GetId()
+                            .ok()
+                            .and_then(|p| {
+                                let s = p.to_string().ok();
+                                CoTaskMemFree(Some(p.0 as *const _));
+                                s
+                            })
+                            .unwrap_or_default();
+                        let name = read_device_friendly_name(&dev)
+                            .unwrap_or_else(|| format!("Audio Device {}", i + 1));
+                        if !id.is_empty() {
+                            out.push(AudioDeviceItem { id, name });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+unsafe fn read_device_friendly_name(
+    dev: &windows::Win32::Media::Audio::IMMDevice,
+) -> Option<String> {
+    let store = dev.OpenPropertyStore(STGM_READ).ok()?;
+    let val = store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME).ok()?;
+    let s = val.to_string();
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
 
 const FFT_SIZE: usize = 2048;
 
@@ -35,6 +97,7 @@ struct SharedAudio {
 pub struct AudioAnalyzer {
     num_bands: usize,
     use_mic: bool,
+    device_id: String,
     shared: Arc<Mutex<SharedAudio>>,
     running: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -51,7 +114,7 @@ pub struct AudioAnalyzer {
 }
 
 impl AudioAnalyzer {
-    pub fn new(num_bands: usize, use_mic: bool) -> Self {
+    pub fn new(num_bands: usize, use_mic: bool, device_id: String) -> Self {
         let nb = num_bands.max(4);
         let window: Vec<f32> = (0..FFT_SIZE)
             .map(|i| {
@@ -62,6 +125,7 @@ impl AudioAnalyzer {
         let mut a = Self {
             num_bands: nb,
             use_mic,
+            device_id,
             shared: Arc::new(Mutex::new(SharedAudio {
                 ring: vec![0.0; FFT_SIZE],
                 sample_rate: 48000,
@@ -90,8 +154,9 @@ impl AudioAnalyzer {
         let shared = Arc::clone(&self.shared);
         let running = Arc::clone(&self.running);
         let use_mic = self.use_mic;
+        let device_id = self.device_id.clone();
         self.thread = Some(thread::spawn(move || {
-            wasapi_capture_loop(shared, running, use_mic);
+            wasapi_capture_loop(shared, running, use_mic, device_id);
         }));
     }
 
@@ -126,7 +191,14 @@ impl AudioAnalyzer {
         }
     }
 
-    pub fn sample(&mut self, sensitivity: f32, smoothing: f32) -> AudioFrame {
+    pub fn sample(
+        &mut self,
+        sensitivity: f32,
+        smoothing: f32,
+        bass_gain: f32,
+        mid_gain: f32,
+        treble_gain: f32,
+    ) -> AudioFrame {
         let (buf, sr, silence_sec) = {
             let s = self.shared.lock().unwrap();
             (s.ring.clone(), s.sample_rate, s.last_sound.elapsed().as_secs_f32())
@@ -191,8 +263,18 @@ impl AudioAnalyzer {
             self.agc_peak = (self.agc_peak * 0.985).max(0.008);
         }
 
+        let b_end = (self.num_bands / 4).max(1);
+        let m_end = ((self.num_bands * 5) / 8).max(b_end + 1);
+
         for i in 0..self.num_bands {
-            let norm = ((raw[i] / (self.agc_peak + 1e-6)) * sensitivity)
+            let eq = if i < b_end {
+                bass_gain
+            } else if i < m_end {
+                mid_gain
+            } else {
+                treble_gain
+            };
+            let norm = ((raw[i] / (self.agc_peak + 1e-6)) * sensitivity * eq)
                 .clamp(0.0, 1.0)
                 .powf(0.82);
             if norm > self.smooth_bands[i] {
@@ -203,8 +285,6 @@ impl AudioAnalyzer {
             self.peaks[i] = self.smooth_bands[i].max(self.peaks[i] * 0.90);
         }
 
-        let b_end = (self.num_bands / 4).max(1);
-        let m_end = ((self.num_bands * 5) / 8).max(b_end + 1);
         let bass = self.smooth_bands[..b_end].iter().sum::<f32>() / b_end as f32;
         let mid = self.smooth_bands[b_end..m_end].iter().sum::<f32>() / (m_end - b_end) as f32;
         let treble = self.smooth_bands[m_end..].iter().sum::<f32>()
@@ -245,13 +325,18 @@ impl Drop for AudioAnalyzer {
     }
 }
 
-fn wasapi_capture_loop(shared: Arc<Mutex<SharedAudio>>, running: Arc<AtomicBool>, use_mic: bool) {
+fn wasapi_capture_loop(
+    shared: Arc<Mutex<SharedAudio>>,
+    running: Arc<AtomicBool>,
+    use_mic: bool,
+    target_device_id: String,
+) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
 
     while running.load(Ordering::SeqCst) {
-        if let Err(err) = run_wasapi_session(&shared, &running, use_mic) {
+        if let Err(err) = run_wasapi_session(&shared, &running, use_mic, &target_device_id) {
             if let Ok(mut s) = shared.lock() {
                 s.device_name = format!("Reconnecting audio ({err})...");
             }
@@ -268,18 +353,35 @@ fn run_wasapi_session(
     shared: &Arc<Mutex<SharedAudio>>,
     running: &Arc<AtomicBool>,
     use_mic: bool,
+    target_device_id: &str,
 ) -> Result<(), String> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
         let flow = if use_mic { eCapture } else { eRender };
-        let device = enumerator
-            .GetDefaultAudioEndpoint(flow, eConsole)
-            .map_err(|e| e.to_string())?;
+        let device = if !target_device_id.is_empty() {
+            let wide: Vec<u16> = target_device_id
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            enumerator
+                .GetDevice(PCWSTR(wide.as_ptr()))
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(flow, eConsole))
+                .map_err(|e| e.to_string())?
+        } else {
+            enumerator
+                .GetDefaultAudioEndpoint(flow, eConsole)
+                .map_err(|e| e.to_string())?
+        };
+        let friendly = read_device_friendly_name(&device);
         let dev_id = device
             .GetId()
             .ok()
-            .and_then(|p| p.to_string().ok())
+            .and_then(|p| {
+                let s = p.to_string().ok();
+                CoTaskMemFree(Some(p.0 as *const _));
+                s
+            })
             .unwrap_or_default();
 
         let client: IAudioClient = device
@@ -308,24 +410,31 @@ fn run_wasapi_session(
 
         if let Ok(mut s) = shared.lock() {
             s.sample_rate = sr;
-            s.device_name = if use_mic {
-                format!("Mic ({sr} Hz)")
+            if let Some(name) = friendly {
+                let short: String = name.chars().take(24).collect();
+                s.device_name = format!("{short} ({sr} Hz)");
             } else {
-                format!("System Audio ({sr} Hz)")
-            };
+                s.device_name = if use_mic {
+                    format!("Mic ({sr} Hz)")
+                } else {
+                    format!("System Audio ({sr} Hz)")
+                };
+            }
         }
 
         let mut last_dev_check = Instant::now();
         let mut mono_buf: Vec<f32> = Vec::with_capacity(2048);
 
         while running.load(Ordering::SeqCst) {
-            // Check every 2.5s if Windows default speaker changed (hot-switch!)
-            if last_dev_check.elapsed() > Duration::from_millis(2500) {
+            // Check every 2.5s if Windows default speaker changed (hot-switch when using Default)
+            if target_device_id.is_empty() && last_dev_check.elapsed() > Duration::from_millis(2500) {
                 last_dev_check = Instant::now();
                 if let Ok(cur_dev) = enumerator.GetDefaultAudioEndpoint(flow, eConsole) {
                     if let Ok(cur_id_p) = cur_dev.GetId() {
-                        if let Ok(cur_id) = cur_id_p.to_string() {
-                            if cur_id != dev_id {
+                        let cur_id = cur_id_p.to_string().ok();
+                        CoTaskMemFree(Some(cur_id_p.0 as *const _));
+                        if let Some(cid) = cur_id {
+                            if cid != dev_id {
                                 let _ = client.Stop();
                                 return Ok(());
                             }

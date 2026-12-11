@@ -40,15 +40,16 @@ pub const CUSTOM_MODES: &[&str] = &[
     "custom_lava",
     "custom_tide",
     "custom_snake",
-    // Screen & Typing
+    // Screen & Interactive
     "ambilight",
     "heatmap",
+    "custom_paint",
 ];
 
 pub const CUSTOM_CATEGORIES: &[(&str, &[&str])] = &[
     ("Smooth Flow", &["custom_rainbow", "custom_aurora", "custom_breathe", "custom_gradient", "custom_solid"]),
     ("Living Scenes", &["custom_starlight", "custom_rain", "custom_fire", "custom_lava", "custom_tide", "custom_snake"]),
-    ("Screen & Typing", &["ambilight", "heatmap"]),
+    ("Screen & Typing", &["ambilight", "heatmap", "custom_paint"]),
 ];
 
 pub const THEMES: &[&str] = &[
@@ -94,6 +95,23 @@ pub struct AppConfig {
     pub sys_monitor_frow: bool,
     pub pure_black_bg: bool,
     pub use_mic: bool,
+    pub audio_device_id: String, // empty = Windows Default
+
+    // 3-Band EQ Sensitivity Gains
+    pub bass_gain: f32,
+    pub mid_gain: f32,
+    pub treble_gain: f32,
+
+    // Smart Automation & Utility Overlays
+    pub app_aware_profiles: bool,
+    pub battery_indicator: bool,
+    pub night_schedule: bool,
+    pub night_start_hour: u8,
+    pub night_kb_bright: f32,
+    pub night_hdmi_bright: u32,
+
+    // Per-Key Paint Canvas (16x6 = 96 entries)
+    pub paint_colors: Vec<[u8; 3]>,
 
     // Aula Wired Side Light (bytes 18..24 of 0x84 config block)
     pub side_mode: u8,
@@ -126,6 +144,17 @@ impl Default for AppConfig {
             sys_monitor_frow: false,
             pure_black_bg: true,
             use_mic: false,
+            audio_device_id: String::new(),
+            bass_gain: 1.0,
+            mid_gain: 1.0,
+            treble_gain: 1.0,
+            app_aware_profiles: false,
+            battery_indicator: false,
+            night_schedule: false,
+            night_start_hour: 22,
+            night_kb_bright: 0.45,
+            night_hdmi_bright: 35,
+            paint_colors: vec![[0, 0, 0]; 96],
             side_mode: 1,
             side_speed: 2,
             side_brightness: 2,

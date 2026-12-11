@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use windows::Win32::Devices::Display::{
-    DestroyPhysicalMonitor, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
-    GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
+    DestroyPhysicalMonitor, GetMonitorBrightness, GetMonitorContrast,
+    GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness,
+    SetMonitorContrast, SetVCPFeature, PHYSICAL_MONITOR,
 };
 use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
@@ -15,11 +16,23 @@ pub struct MonitorItem {
     pub min: u32,
     pub cur: u32,
     pub max: u32,
+    pub contrast_min: u32,
+    pub contrast_cur: u32,
+    pub contrast_max: u32,
+    pub has_contrast: bool,
+}
+
+#[derive(Clone, Copy)]
+enum MonitorAction {
+    Brightness(usize, u32),
+    Contrast(usize, u32),
+    Input(usize, u32),
+    AllBrightness(u32),
 }
 
 struct SharedMonitors {
     items: Vec<MonitorItem>,
-    pending_set: Option<(usize, u32)>,
+    pending: Vec<MonitorAction>,
     need_rescan: bool,
 }
 
@@ -33,7 +46,7 @@ impl MonitorController {
     pub fn start() -> Self {
         let shared = Arc::new(Mutex::new(SharedMonitors {
             items: Vec::new(),
-            pending_set: None,
+            pending: Vec::new(),
             need_rescan: true,
         }));
         let running = Arc::new(AtomicBool::new(true));
@@ -44,11 +57,11 @@ impl MonitorController {
             let mut handles: Vec<PHYSICAL_MONITOR> = Vec::new();
 
             while r_clone.load(Ordering::SeqCst) {
-                let (do_rescan, pending) = {
+                let (do_rescan, actions) = {
                     let mut s = s_clone.lock().unwrap();
                     let rs = std::mem::take(&mut s.need_rescan);
-                    let ps = s.pending_set.take();
-                    (rs, ps)
+                    let acts = std::mem::take(&mut s.pending);
+                    (rs, acts)
                 };
 
                 if do_rescan {
@@ -62,10 +75,35 @@ impl MonitorController {
                     s_clone.lock().unwrap().items = new_items;
                 }
 
-                if let Some((idx, val)) = pending {
-                    if let Some(pm) = handles.get(idx) {
-                        unsafe {
-                            let _ = SetMonitorBrightness(pm.hPhysicalMonitor, val);
+                for act in actions {
+                    match act {
+                        MonitorAction::Brightness(idx, val) => {
+                            if let Some(pm) = handles.get(idx) {
+                                unsafe {
+                                    let _ = SetMonitorBrightness(pm.hPhysicalMonitor, val);
+                                }
+                            }
+                        }
+                        MonitorAction::Contrast(idx, val) => {
+                            if let Some(pm) = handles.get(idx) {
+                                unsafe {
+                                    let _ = SetMonitorContrast(pm.hPhysicalMonitor, val);
+                                }
+                            }
+                        }
+                        MonitorAction::Input(idx, vcp_val) => {
+                            if let Some(pm) = handles.get(idx) {
+                                unsafe {
+                                    let _ = SetVCPFeature(pm.hPhysicalMonitor, 0x60, vcp_val);
+                                }
+                            }
+                        }
+                        MonitorAction::AllBrightness(val) => {
+                            for pm in &handles {
+                                unsafe {
+                                    let _ = SetMonitorBrightness(pm.hPhysicalMonitor, val);
+                                }
+                            }
                         }
                     }
                 }
@@ -96,8 +134,49 @@ impl MonitorController {
         if let Some(item) = s.items.get_mut(idx) {
             let clamped = val.clamp(item.min, item.max);
             item.cur = clamped;
-            s.pending_set = Some((idx, clamped));
+            s.pending.retain(|a| !matches!(a, MonitorAction::Brightness(i, _) if *i == idx));
+            s.pending.push(MonitorAction::Brightness(idx, clamped));
         }
+    }
+
+    pub fn set_contrast(&self, idx: usize, val: u32) {
+        let mut s = self.shared.lock().unwrap();
+        if let Some(item) = s.items.get_mut(idx) {
+            if item.has_contrast {
+                let clamped = val.clamp(item.contrast_min, item.contrast_max);
+                item.contrast_cur = clamped;
+                s.pending.retain(|a| !matches!(a, MonitorAction::Contrast(i, _) if *i == idx));
+                s.pending.push(MonitorAction::Contrast(idx, clamped));
+            }
+        }
+    }
+
+    pub fn set_input(&self, idx: usize, vcp_val: u32) {
+        let mut s = self.shared.lock().unwrap();
+        if idx < s.items.len() {
+            s.pending.push(MonitorAction::Input(idx, vcp_val));
+        }
+    }
+
+    pub fn set_all_brightness(&self, pct: u32) {
+        let mut s = self.shared.lock().unwrap();
+        for item in &mut s.items {
+            item.cur = pct.clamp(item.min, item.max);
+        }
+        s.pending.retain(|a| !matches!(a, MonitorAction::AllBrightness(_)));
+        s.pending.push(MonitorAction::AllBrightness(pct.min(100)));
+    }
+
+    pub fn all_brightness_setter(&self) -> Arc<dyn Fn(u32) + Send + Sync> {
+        let shared = Arc::clone(&self.shared);
+        Arc::new(move |pct: u32| {
+            let mut s = shared.lock().unwrap();
+            for item in &mut s.items {
+                item.cur = pct.clamp(item.min, item.max);
+            }
+            s.pending.retain(|a| !matches!(a, MonitorAction::AllBrightness(_)));
+            s.pending.push(MonitorAction::AllBrightness(pct.min(100)));
+        })
     }
 
     pub fn rescan(&self) {
@@ -108,11 +187,14 @@ impl MonitorController {
         let shared = Arc::clone(&self.shared);
         Arc::new(move |delta: i32| {
             let mut s = shared.lock().unwrap();
-            if let Some(item) = s.items.get_mut(0) {
+            let count = s.items.len();
+            for idx in 0..count {
+                let item = &mut s.items[idx];
                 let next = (item.cur as i32 + delta).clamp(item.min as i32, item.max as i32) as u32;
                 if next != item.cur {
                     item.cur = next;
-                    s.pending_set = Some((0, next));
+                    s.pending.retain(|a| !matches!(a, MonitorAction::Brightness(i, _) if *i == idx));
+                    s.pending.push(MonitorAction::Brightness(idx, next));
                 }
             }
         })
@@ -179,12 +261,21 @@ fn enumerate_ddcci_monitors() -> (Vec<PHYSICAL_MONITOR>, Vec<MonitorItem>) {
                 } else {
                     raw_name
                 };
+                let (mut cmn, mut ccur, mut cmx) = (0u32, 0u32, 0u32);
+                let has_contrast = unsafe {
+                    GetMonitorContrast(pm.hPhysicalMonitor, &mut cmn, &mut ccur, &mut cmx) != 0
+                        && cmx > cmn
+                };
                 handles.push(pm);
                 items.push(MonitorItem {
                     name: label,
                     min: mn,
                     cur,
                     max: mx,
+                    contrast_min: cmn,
+                    contrast_cur: ccur,
+                    contrast_max: cmx,
+                    has_contrast,
                 });
             } else {
                 unsafe {

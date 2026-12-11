@@ -5,20 +5,26 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use sysinfo::System;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
     ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS, HALFTONE, SRCCOPY,
 };
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::{
+    GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
     MOD_NOREPEAT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, GetSystemMetrics, PostThreadMessageW, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY,
-    WM_QUIT,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId,
+    PostThreadMessageW, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY, WM_QUIT,
 };
 
 // =============================================================================
@@ -447,4 +453,238 @@ impl Drop for GlobalHotkeyManager {
             let _ = h.join();
         }
     }
+}
+
+// =============================================================================
+// 5. Laptop Battery Indicator Overlay (Esc key: red pulse <20%, green charging)
+// =============================================================================
+
+pub struct BatteryOverlay {
+    last_poll: Instant,
+    on_battery: bool,
+    charging: bool,
+    pct: u8,
+    phase: f32,
+}
+
+impl BatteryOverlay {
+    pub fn new() -> Self {
+        Self {
+            last_poll: Instant::now() - Duration::from_secs(10),
+            on_battery: false,
+            charging: false,
+            pct: 100,
+            phase: 0.0,
+        }
+    }
+
+    pub fn apply(&mut self, grid: &mut Grid, brightness: f32, dt: f32) {
+        if self.last_poll.elapsed() >= Duration::from_secs(5) {
+            self.last_poll = Instant::now();
+            let mut st = SYSTEM_POWER_STATUS::default();
+            if unsafe { GetSystemPowerStatus(&mut st) }.is_ok() {
+                self.on_battery = st.ACLineStatus == 0;
+                self.charging = (st.BatteryFlag & 8) != 0;
+                self.pct = st.BatteryLifePercent;
+            }
+        }
+        self.phase += dt * 4.5;
+        if self.on_battery && self.pct <= 20 && self.pct != 255 {
+            let pulse = 0.25 + 0.75 * (0.5 + 0.5 * self.phase.sin());
+            let r = (255.0 * pulse * brightness) as u8;
+            grid.set(0, 0, [r, 0, 0]);
+        } else if self.charging {
+            let pulse = 0.35 + 0.35 * (0.5 + 0.5 * (self.phase * 0.5).sin());
+            let g = (220.0 * pulse * brightness) as u8;
+            grid.set(0, 0, [0, g, (40.0 * pulse * brightness) as u8]);
+        }
+    }
+}
+
+// =============================================================================
+// 6. Pomodoro Focus Timer Overlay (Number row 1..0 progress bar)
+// =============================================================================
+
+#[derive(Clone)]
+pub struct PomodoroTimer {
+    pub running: bool,
+    pub is_break: bool,
+    pub remaining_sec: f32,
+    pub flash_timer: f32,
+}
+
+impl PomodoroTimer {
+    pub const FOCUS_SECS: f32 = 25.0 * 60.0;
+    pub const BREAK_SECS: f32 = 5.0 * 60.0;
+
+    pub fn new() -> Self {
+        Self {
+            running: false,
+            is_break: false,
+            remaining_sec: Self::FOCUS_SECS,
+            flash_timer: 0.0,
+        }
+    }
+
+    pub fn toggle(&mut self) {
+        self.running = !self.running;
+    }
+
+    pub fn reset(&mut self) {
+        self.running = false;
+        self.remaining_sec = if self.is_break {
+            Self::BREAK_SECS
+        } else {
+            Self::FOCUS_SECS
+        };
+        self.flash_timer = 0.0;
+    }
+
+    pub fn switch_phase(&mut self) {
+        self.is_break = !self.is_break;
+        self.remaining_sec = if self.is_break {
+            Self::BREAK_SECS
+        } else {
+            Self::FOCUS_SECS
+        };
+        self.flash_timer = 0.0;
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        if self.flash_timer > 0.0 {
+            self.flash_timer = (self.flash_timer - dt).max(0.0);
+        }
+        if !self.running {
+            return;
+        }
+        self.remaining_sec -= dt;
+        if self.remaining_sec <= 0.0 {
+            self.is_break = !self.is_break;
+            self.remaining_sec = if self.is_break {
+                Self::BREAK_SECS
+            } else {
+                Self::FOCUS_SECS
+            };
+            self.flash_timer = 3.0;
+        }
+    }
+
+    pub fn apply(&self, grid: &mut Grid, brightness: f32) {
+        if !self.running && self.flash_timer <= 0.0 {
+            return;
+        }
+        if grid.cols < 11 || grid.rows < 2 {
+            return;
+        }
+        let total = if self.is_break {
+            Self::BREAK_SECS
+        } else {
+            Self::FOCUS_SECS
+        };
+        let frac = (self.remaining_sec / total).clamp(0.0, 1.0);
+        let lit = frac * 10.0;
+
+        if self.flash_timer > 0.0 {
+            let blink = ((self.flash_timer * 6.0) as i32) % 2 == 0;
+            let col = if blink {
+                [(255.0 * brightness) as u8, (255.0 * brightness) as u8, (255.0 * brightness) as u8]
+            } else {
+                [0, (220.0 * brightness) as u8, (120.0 * brightness) as u8]
+            };
+            for c in 1..=10 {
+                grid.set(c, 1, col);
+            }
+            return;
+        }
+
+        let base_col = if self.is_break {
+            [0.15f32, 0.95, 0.45] // emerald break
+        } else {
+            [0.15f32, 0.72, 1.0] // focus cyan-blue
+        };
+        for i in 0..10 {
+            let fill = (lit - i as f32).clamp(0.0, 1.0);
+            if fill >= 0.05 {
+                let v = (0.25 + 0.75 * fill) * brightness;
+                grid.set(
+                    1 + i,
+                    1,
+                    [
+                        (base_col[0] * v * 255.0) as u8,
+                        (base_col[1] * v * 255.0) as u8,
+                        (base_col[2] * v * 255.0) as u8,
+                    ],
+                );
+            } else {
+                grid.set(1 + i, 1, [0, 0, 0]);
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 7. Foreground App Watcher (App-Aware Profile Auto-Switching) + Local Hour
+// =============================================================================
+
+pub struct ForegroundAppWatcher {
+    last_poll: Instant,
+    last_exe: String,
+}
+
+impl ForegroundAppWatcher {
+    pub fn new() -> Self {
+        Self {
+            last_poll: Instant::now() - Duration::from_secs(5),
+            last_exe: String::new(),
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<String> {
+        if self.last_poll.elapsed() < Duration::from_millis(1500) {
+            return None;
+        }
+        self.last_poll = Instant::now();
+        let exe = get_foreground_exe_name()?;
+        if exe != self.last_exe {
+            self.last_exe = exe.clone();
+            Some(exe)
+        } else {
+            None
+        }
+    }
+}
+
+fn get_foreground_exe_name() -> Option<String> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = vec![0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            hproc,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(hproc);
+        if !ok || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        let name = full.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+        Some(name)
+    }
+}
+
+pub fn current_local_hour() -> u8 {
+    unsafe { GetLocalTime().wHour as u8 }
 }

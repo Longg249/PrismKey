@@ -4,7 +4,8 @@ use crate::drivers::aula_wired::AulaWiredDriver;
 use crate::drivers::openrgb::OpenRgbDriver;
 use crate::drivers::{create_driver, DeviceInfo, Grid, KeyboardDriver};
 use crate::features::{
-    GlobalHotkeyManager, HotkeyAction, ScreenAmbilight, SystemMonitorOverlay, TypingRippleOverlay,
+    current_local_hour, BatteryOverlay, ForegroundAppWatcher, GlobalHotkeyManager, HotkeyAction,
+    PomodoroTimer, ScreenAmbilight, SystemMonitorOverlay, TypingRippleOverlay,
 };
 use crate::visualizer::Visualizer;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +25,8 @@ pub struct SharedState {
     pub driver_tooltip: String,
     pub audio_status: String,
     pub multi_active: bool,
+    pub pomodoro: PomodoroTimer,
+    pub active_app_name: String,
     pub reload_driver: bool,
     pub reload_audio: bool,
     pub reload_multi: bool,
@@ -38,7 +41,7 @@ pub struct MusicRgbEngine {
 }
 
 impl MusicRgbEngine {
-    pub fn start(cfg: AppConfig) -> Self {
+    pub fn start(cfg: AppConfig, on_night_hdmi: Arc<dyn Fn(u32) + Send + Sync>) -> Self {
         let state = Arc::new(Mutex::new(SharedState {
             cfg,
             grid: Grid::new(16, 6),
@@ -51,6 +54,8 @@ impl MusicRgbEngine {
             driver_tooltip: "Scanning connected keyboards...".into(),
             audio_status: "Initializing...".into(),
             multi_active: false,
+            pomodoro: PomodoroTimer::new(),
+            active_app_name: String::new(),
             reload_driver: false,
             reload_audio: false,
             reload_multi: false,
@@ -101,7 +106,7 @@ impl MusicRgbEngine {
         let running = Arc::new(AtomicBool::new(true));
         let t_state = Arc::clone(&state);
         let t_run = Arc::clone(&running);
-        let thread = thread::spawn(move || engine_loop(t_state, t_run));
+        let thread = thread::spawn(move || engine_loop(t_state, t_run, on_night_hdmi));
 
         Self {
             state,
@@ -133,7 +138,11 @@ fn update_driver_status(s: &mut SharedState, driver: &dyn KeyboardDriver) {
     s.driver_info = info;
 }
 
-fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
+fn engine_loop(
+    state: Arc<Mutex<SharedState>>,
+    running: Arc<AtomicBool>,
+    on_night_hdmi: Arc<dyn Fn(u32) + Send + Sync>,
+) {
     let init_cfg = state.lock().unwrap().cfg.clone();
     let mut driver: Box<dyn KeyboardDriver> =
         create_driver(&init_cfg.driver, &init_cfg.openrgb_host, init_cfg.openrgb_port);
@@ -147,7 +156,9 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
     let mut ambilight = ScreenAmbilight::new(driver.cols(), driver.rows());
     let mut sys_mon = SystemMonitorOverlay::new();
     let mut typing_ov = TypingRippleOverlay::new();
-    let mut audio = AudioAnalyzer::new(driver.cols(), init_cfg.use_mic);
+    let mut battery_ov = BatteryOverlay::new();
+    let mut app_watcher = ForegroundAppWatcher::new();
+    let mut audio = AudioAnalyzer::new(driver.cols(), init_cfg.use_mic, init_cfg.audio_device_id.clone());
     audio.start();
 
     {
@@ -160,6 +171,8 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
     let mut last_t = Instant::now();
     let mut last_auto = Instant::now();
     let mut last_hotplug = Instant::now();
+    let mut last_night_check = Instant::now() - Duration::from_secs(60);
+    let mut night_applied = false;
     let mut fail_streak = 0u32;
 
     while running.load(Ordering::SeqCst) {
@@ -201,7 +214,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
 
         if r_aud {
             audio.stop();
-            audio = AudioAnalyzer::new(driver.cols(), cfg.use_mic);
+            audio = AudioAnalyzer::new(driver.cols(), cfg.use_mic, cfg.audio_device_id.clone());
             audio.start();
         }
 
@@ -256,7 +269,76 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
             }
         }
 
-        let af = audio.sample(cfg.sensitivity, cfg.smoothing);
+        // App-Aware Profile Auto-Switching
+        if let Some(exe) = app_watcher.poll() {
+            let mut s = state.lock().unwrap();
+            s.active_app_name = exe.clone();
+            if s.cfg.app_aware_profiles && exe != "prismkey.exe" {
+                if matches!(
+                    exe.as_str(),
+                    "code.exe"
+                        | "cursor.exe"
+                        | "devenv.exe"
+                        | "idea64.exe"
+                        | "winword.exe"
+                        | "excel.exe"
+                        | "powerpnt.exe"
+                        | "obsidian.exe"
+                        | "notion.exe"
+                        | "windowsterminal.exe"
+                ) {
+                    s.cfg.effect_tab = "custom".into();
+                    s.cfg.custom_mode = "custom_breathe".into();
+                    s.cfg.theme = "ice".into();
+                } else if matches!(
+                    exe.as_str(),
+                    "spotify.exe"
+                        | "vlc.exe"
+                        | "foobar2000.exe"
+                        | "musicbee.exe"
+                        | "itunes.exe"
+                        | "applemusic.exe"
+                ) {
+                    s.cfg.effect_tab = "music".into();
+                } else if matches!(
+                    exe.as_str(),
+                    "valorant-win64-shipping.exe"
+                        | "cs2.exe"
+                        | "dota2.exe"
+                        | "league of legends.exe"
+                        | "genshinimpact.exe"
+                        | "cyberpunk2077.exe"
+                        | "eldenring.exe"
+                ) {
+                    s.cfg.effect_tab = "music".into();
+                    s.cfg.theme = "fire".into();
+                }
+            }
+        }
+
+        // Night Schedule Auto-Dim (KB + HDMI)
+        if cfg.night_schedule && last_night_check.elapsed() >= Duration::from_secs(20) {
+            last_night_check = Instant::now();
+            let hour = current_local_hour();
+            let is_night = hour >= cfg.night_start_hour || hour < 6;
+            if is_night && !night_applied {
+                night_applied = true;
+                state.lock().unwrap().cfg.brightness = cfg.night_kb_bright;
+                on_night_hdmi(cfg.night_hdmi_bright);
+            } else if !is_night && night_applied {
+                night_applied = false;
+            }
+        } else if !cfg.night_schedule {
+            night_applied = false;
+        }
+
+        let af = audio.sample(
+            cfg.sensitivity,
+            cfg.smoothing,
+            cfg.bass_gain,
+            cfg.mid_gain,
+            cfg.treble_gain,
+        );
         let is_custom_tab = cfg.effect_tab == "custom";
         let use_idle = !is_custom_tab
             && cfg.idle_mode != "none"
@@ -277,6 +359,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
                 cfg.speed,
                 dt,
                 amb_buf.as_deref(),
+                &cfg.paint_colors,
             )
         } else if use_idle {
             let idle_target = if cfg.idle_mode == "off" {
@@ -292,6 +375,7 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
                 cfg.speed,
                 dt,
                 amb_buf.as_deref(),
+                &cfg.paint_colors,
             )
         } else {
             vis.render(
@@ -312,6 +396,14 @@ fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {
         }
         if cfg.sys_monitor_frow {
             sys_mon.apply(&mut grid, cfg.brightness);
+        }
+        if cfg.battery_indicator {
+            battery_ov.apply(&mut grid, cfg.brightness, dt);
+        }
+        {
+            let mut s = state.lock().unwrap();
+            s.pomodoro.tick(dt);
+            s.pomodoro.apply(&mut grid, cfg.brightness);
         }
 
         // Sync preview grid at the exact same moment we transmit to the keyboard

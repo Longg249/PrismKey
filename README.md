@@ -22,11 +22,11 @@
 ---
 
 ```text
-  [ Audio WASAPI / Screen GDI ] ──▶ [ 2048-pt FFT + AGC + Beat ] ──▶ [ 28 Effects + LED Gamma x² ]
-                                                                                  │
-          ┌───────────────────────────┬───────────────────────────┬───────────────┴───────────────┐
-          ▼                           ▼                           ▼                               ▼
-   Aula USB-C (20.8 FPS)     Aula 2.4GHz (HSV 8ch)       OpenRGB SDK (200+ KB)       HDMI DDC/CI & Volume
+  [ WASAPI Device / 3-Band EQ ] ──▶ [ 2048-pt FFT + AGC + Beat ] ──▶ [ 29 Effects + Per-Key Paint ]
+                                                                                    │
+          ┌───────────────────────────┬───────────────────────────┬─────────────────┴─────────────────┐
+          ▼                           ▼                           ▼                                   ▼
+   Aula USB-C (20.8 FPS)     Aula 2.4GHz (HSV 8ch)       OpenRGB SDK (200+ KB)        DDC/CI Pro & Overlays
 ```
 
 ---
@@ -42,14 +42,17 @@
 | Hạng mục | PrismKey đem lại |
 | --- | --- |
 | **Siêu nhẹ, 0 độ trễ** | Biên dịch native Rust (~4,4 MB), ăn rất ít RAM/CPU, nhịp USB chuẩn từng mili-giây |
-| **Giao diện Obsidian Carbon** | Bố cục 3 cột (`920 × 625`) thấy trọn 100% tính năng không cần resize; minh họa bàn phím 75% keycap PBT 3D tối giản |
-| **Khớp màu 1:1 với đèn thật** | Hiệu chỉnh đường cong **LED Gamma PWM (`x²`)** + đồng bộ khung hình tức thì |
-| **Quick Control Bar** | Kéo trực tiếp **Âm lượng Windows/Bluetooth + Mute** và **Độ sáng màn hình ngoài HDMI (DDC/CI)** |
-| **Phím sáng bàn phím → HDMI** | Bấm thẳng **`Fn + F1 / F2`** để tăng/giảm độ sáng màn hình ngoài (±5%) kể cả khi đã thu nhỏ app |
+| **Giao diện Monochrome Pro Studio** | Thiết kế tối giản kiểu Wootility / Teenage Engineering với thanh điều hướng bên trái, để màu RGB bàn phím làm điểm nhấn duy nhất |
+| **Per-Key Paint (Tô màu từng phím)** | Click hoặc kéo chuột trực tiếp lên bản đồ bàn phím 75% trong app để tô màu từng phím riêng lẻ (chuột phải để xóa, hỗ trợ Fill All / Clear) |
+| **App-Aware & Quick Presets** | Tự động đổi profile khi mở VS Code / Word / Spotify / Game + 4 nút chuyển nhanh `Music`, `Work`, `Gaming`, `Night` |
+| **HDMI DDC/CI Pro (Đa màn hình)** | Hỗ trợ đồng thời nhiều màn hình ngoài: chỉnh **Độ sáng**, **Độ tương phản (Contrast)**, chuyển cổng **HDMI 1 / HDMI 2 / DP** + **Lịch tự giảm sáng ban đêm** |
+| **Audio Pro (Chọn thiết bị & EQ 3 dải)** | Chọn thủ công loa/tai nghe/mic WASAPI bất kỳ + chỉnh độ nhạy riêng 3 dải **Bass / Mid / Treble** |
+| **Pomodoro & Báo pin Laptop** | Đồng hồ **Pomodoro 25p/5p** chạy thanh tiến độ trên hàng phím số `1–0` + phím `Esc` nháy đỏ khi pin `< 20%` / xanh nhẹ khi đang sạc |
+| **Phím sáng bàn phím → HDMI** | Bấm thẳng **`Fn + F1 / F2`** để tăng/giảm độ sáng tất cả màn hình ngoài (±5%) kể cả khi đã thu nhỏ app |
 | **System Tray & Khởi động cùng Windows** | Bấm `X` ẩn xuống khay hệ thống; hỗ trợ **Start with Windows (`--minimized`)** tự chạy ngầm khi mở máy |
-| **Bảng thông số thiết bị (`CONNECTED DEVICE`)** | Hiển thị trực tiếp Model, Hãng, Kết nối/FPS, `VID:PID`, Firmware Rev, Matrix/LED và Serial |
+| **Thông số phần cứng trực tiếp** | Hiển thị Model, Hãng, Kết nối/FPS, `VID:PID`, Firmware Rev, Matrix/LED và Serial ngay trong tab Hardware |
 
-### 🌈 28 Hiệu Ứng Chia 2 Tab Riêng Biệt
+### 🌈 29 Hiệu Ứng Chia 2 Tab Riêng Biệt
 
 <details open>
 <summary><b>🎵 Tab Music Reactive — 15 hiệu ứng nhảy theo nhạc (WASAPI Loopback, không cần Stereo Mix)</b></summary>
@@ -61,11 +64,11 @@
 </details>
 
 <details>
-<summary><b>✨ Tab Custom / No-Music — 13 hiệu ứng độc lập không cần nhạc (kiêm Idle Fallback)</b></summary>
+<summary><b>✨ Tab Standalone / No-Music — 14 hiệu ứng độc lập không cần nhạc (kiêm Idle Fallback)</b></summary>
 
 - **Smooth Flow (5)**: `Rainbow Wave`, `Aurora`, `Breathing`, `Gradient`, `Solid Color`
 - **Living Scenes (6)**: `Starlight`, `Ambient Rain`, `Fireplace`, `Lava Lamp`, `Ocean Tide`, `RGB Snake`
-- **Screen & Typing (2)**: `Ambilight` *(đồng bộ màu màn hình Win32 GDI)*, `Heatmap` *(bản đồ nhiệt gõ phím)*
+- **Screen & Typing (3)**: `Ambilight` *(đồng bộ màu màn hình Win32 GDI)*, `Heatmap` *(bản đồ nhiệt gõ phím)*, `Per-Key Paint` *(tự tô màu từng phím)*
 
 </details>
 
@@ -114,14 +117,17 @@
 | Feature | What You Get |
 | --- | --- |
 | **Native Rust (~4.4 MB)** | Single portable executable, tiny RAM/CPU footprint, rock-solid USB HID timing |
-| **Obsidian Carbon UI** | Compact 3-column layout (`920 × 625`) — all controls visible without resizing; sculpted blank PBT 75% preview |
-| **1:1 LED Gamma Sync** | Hardware **PWM Gamma (`x²`)** + exact frame sync so physical LEDs match the on-screen preview |
-| **Quick Control Bar** | Dedicated **System/Bluetooth Volume + Mute** and **HDMI/DP Monitor Brightness (DDC/CI)** sliders |
+| **Monochrome Pro Studio UI** | Wootility / Teenage Engineering-inspired studio rail layout — neutral dark surfaces so the keyboard RGB is the sole accent |
+| **Per-Key Paint** | Click or drag directly on the 75% keyboard preview to paint individual keys (right-click to erase, Fill All / Clear) |
+| **App-Aware & Quick Presets** | Auto-switches lighting profiles for active apps (VS Code, Spotify, Games) + 1-click `Music`, `Work`, `Gaming`, `Night` presets |
+| **Multi-Monitor DDC/CI Pro** | Controls all detected external displays: **Brightness**, **Contrast**, **Input Source (`HDMI 1 / HDMI 2 / DP`)**, plus **Night Auto-Dim Schedule** |
+| **Audio Pro (Device & 3-Band EQ)** | Manual WASAPI output/input device picker + independent **Bass / Mid / Treble** sensitivity gains |
+| **Pomodoro & Battery Overlays** | **25m/5m Pomodoro timer** progress bar on number row `1–0` + **Laptop Battery alert** on `Esc` (`<20%` red pulse, green when charging) |
 | **Direct HDMI Brightness Keys** | Press **`Fn + F1 / F2`** to adjust external HDMI monitor brightness (±5%) even while minimized to tray |
 | **Native System Tray & Autostart** | Closing (`X`) minimizes to System Tray; **Start with Windows (`--minimized`)** launches silently at login |
-| **Live Connected Device Panel** | Displays Model, Vendor, Link/FPS, `VID:PID`, Firmware Rev, Matrix/LEDs, and Serial directly in-app |
+| **Live Hardware Diagnostics** | Displays Model, Vendor, Link/FPS, `VID:PID`, Firmware Rev, Matrix/LEDs, and Serial directly in the Hardware tab |
 
-### 🌈 28 Categorized Effects (2 Dedicated Tabs)
+### 🌈 29 Categorized Effects (2 Dedicated Tabs)
 
 <details>
 <summary><b>🎵 Music Reactive (15 effects — Windows WASAPI Loopback, no Stereo Mix)</b></summary>
@@ -133,11 +139,11 @@
 </details>
 
 <details>
-<summary><b>✨ Custom / No-Music (13 standalone effects & Idle Fallback)</b></summary>
+<summary><b>✨ Standalone / No-Music (14 standalone effects & Idle Fallback)</b></summary>
 
 - **Smooth Flow (5)**: `Rainbow Wave`, `Aurora`, `Breathing`, `Gradient`, `Solid Color`
 - **Living Scenes (6)**: `Starlight`, `Ambient Rain`, `Fireplace`, `Lava Lamp`, `Ocean Tide`, `RGB Snake`
-- **Screen & Typing (2)**: `Ambilight` *(native Win32 GDI screen sync)*, `Heatmap` *(live typing heat map)*
+- **Screen & Typing (3)**: `Ambilight` *(native Win32 GDI screen sync)*, `Heatmap` *(live typing heat map)*, `Per-Key Paint` *(interactive per-key painter)*
 
 </details>
 

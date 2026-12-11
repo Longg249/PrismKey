@@ -183,6 +183,7 @@ impl Visualizer {
         self.snake_food = ((c / 2).min(c - 1), (r / 2).min(r - 1));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render_custom(
         &mut self,
         custom_mode: &str,
@@ -192,9 +193,29 @@ impl Visualizer {
         speed: f32,
         dt: f32,
         ambilight: Option<&[[f32; 3]]>,
+        paint_colors: &[[u8; 3]],
     ) -> Grid {
         let mut grid = Grid::new(self.cols, self.rows);
         if custom_mode == "off" {
+            return grid;
+        }
+        if custom_mode == "custom_paint" {
+            for c in 0..self.cols {
+                for r in 0..self.rows {
+                    let idx = c * 6 + r;
+                    if let Some(&rgb) = paint_colors.get(idx) {
+                        grid.set(
+                            c,
+                            r,
+                            [
+                                (rgb[0] as f32 * brightness).clamp(0.0, 255.0) as u8,
+                                (rgb[1] as f32 * brightness).clamp(0.0, 255.0) as u8,
+                                (rgb[2] as f32 * brightness).clamp(0.0, 255.0) as u8,
+                            ],
+                        );
+                    }
+                }
+            }
             return grid;
         }
         let cols = self.cols;

@@ -42,6 +42,7 @@ const SIGNAL_RED: Color32 = Color32::from_rgb(239, 68, 68);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NavSection {
     Lighting,
+    PaintProfiles,
     Hardware,
     AudioDisplay,
 }
@@ -76,6 +77,7 @@ fn mode_label(m: &str) -> &'static str {
         "custom_snake" => "RGB Snake",
         "ambilight" => "Ambilight",
         "heatmap" => "Heatmap",
+        "custom_paint" => "Per-Key Paint",
         _ => "Effect",
     }
 }
@@ -354,13 +356,16 @@ struct PrismKeyApp {
     autostart: bool,
     start_minimized_pending: bool,
     nav: NavSection,
+    brush_color: [u8; 3],
+    audio_devices: Vec<audio::AudioDeviceItem>,
 }
 
 impl PrismKeyApp {
     fn new(start_minimized: bool) -> Self {
         let cfg = load_config();
-        let engine = MusicRgbEngine::start(cfg);
+        let audio_devices = audio::enumerate_audio_devices(cfg.use_mic);
         let monitors = MonitorController::start();
+        let engine = MusicRgbEngine::start(cfg, monitors.all_brightness_setter());
         let tray = TrayManager::start(monitors.adjuster());
         let volume = VolumeController::start();
         let autostart = startup::is_autostart_enabled();
@@ -372,6 +377,8 @@ impl PrismKeyApp {
             autostart,
             start_minimized_pending: start_minimized,
             nav: NavSection::Lighting,
+            brush_color: [0, 220, 255],
+            audio_devices,
         }
     }
 }
@@ -428,13 +435,16 @@ impl eframe::App for PrismKeyApp {
                 // Brand
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("PrismKey").size(18.0).strong().color(TEXT_PRIMARY));
-                    ui.label(RichText::new("1.2").size(11.0).color(TEXT_DIM));
+                    ui.label(RichText::new("1.3").size(11.0).color(TEXT_DIM));
                 });
                 ui.add_space(16.0);
 
                 // Navigation Tabs
                 if nav_button(ui, "Lighting", self.nav == NavSection::Lighting) {
                     self.nav = NavSection::Lighting;
+                }
+                if nav_button(ui, "Paint & Profiles", self.nav == NavSection::PaintProfiles) {
+                    self.nav = NavSection::PaintProfiles;
                 }
                 if nav_button(ui, "Hardware", self.nav == NavSection::Hardware) {
                     self.nav = NavSection::Hardware;
@@ -471,6 +481,20 @@ impl eframe::App for PrismKeyApp {
                         ui.label(RichText::new(htxt).size(11.5).color(TEXT_PRIMARY));
                     });
                 });
+                if s.pomodoro.running {
+                    let secs = s.pomodoro.remaining_sec.max(0.0) as u32;
+                    let lbl = if s.pomodoro.is_break { "Break" } else { "Focus" };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(lbl).size(11.5).color(TEXT_DIM));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{:02}:{:02}", secs / 60, secs % 60))
+                                    .size(11.5)
+                                    .color(if s.pomodoro.is_break { SIGNAL_GREEN } else { SIGNAL_AMBER }),
+                            );
+                        });
+                    });
+                }
 
                 // Bottom Status & Controls
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -528,12 +552,23 @@ impl eframe::App for PrismKeyApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_MAIN).inner_margin(Margin::same(18.0)))
             .show(ctx, |ui| {
-                // Hero Keyboard Preview (cleanly framed, zero double-boxes)
+                // Hero Keyboard Preview (interactive in Paint mode!)
                 let preview_h = 156.0;
-                let (rect, _) = ui.allocate_exact_size(
+                let (rect, preview_resp) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), preview_h),
-                    egui::Sense::hover(),
+                    egui::Sense::click_and_drag(),
                 );
+                let paint_interactive = self.nav == NavSection::PaintProfiles
+                    || (s.cfg.effect_tab == "custom" && s.cfg.custom_mode == "custom_paint");
+                let primary_down = preview_resp.is_pointer_button_down_on()
+                    && ctx.input(|i| i.pointer.primary_down());
+                let secondary_down = preview_resp.hovered()
+                    && ctx.input(|i| i.pointer.secondary_down());
+                let paint_pos = if paint_interactive && (primary_down || secondary_down) {
+                    ctx.input(|i| i.pointer.interact_pos())
+                } else {
+                    None
+                };
                 let painter = ui.painter();
 
                 painter.rect(
@@ -578,6 +613,17 @@ impl eframe::App for PrismKeyApp {
                         let y = rect.min.y + pad + k.row as f32 * (row_h + gap);
                         let w = (k.w * unit_w - gap).max(6.0);
                         let kr = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, row_h));
+                        if let Some(pos) = paint_pos {
+                            if !k.is_knob && kr.contains(pos) {
+                                let idx = k.col * 6 + k.row;
+                                if idx < s.cfg.paint_colors.len() {
+                                    s.cfg.paint_colors[idx] = if secondary_down { [0, 0, 0] } else { self.brush_color };
+                                    s.cfg.effect_tab = "custom".into();
+                                    s.cfg.custom_mode = "custom_paint".into();
+                                    changed = true;
+                                }
+                            }
+                        }
                         draw_keycap(painter, kr, s.grid.get(k.col, k.row), k.is_knob);
                     }
                 } else {
@@ -617,7 +663,7 @@ impl eframe::App for PrismKeyApp {
                                 s.cfg.effect_tab = "music".into();
                                 changed = true;
                             }
-                            if chip_button(ui, "Standalone / No-Music (13)", !is_music) {
+                            if chip_button(ui, "Standalone / No-Music (14)", !is_music) {
                                 s.cfg.effect_tab = "custom".into();
                                 changed = true;
                             }
@@ -761,6 +807,164 @@ impl eframe::App for PrismKeyApp {
                         });
                     }
 
+                    NavSection::PaintProfiles => {
+                        ui.columns(2, |c| {
+                            // Left: Quick Presets + App-Aware + Per-Key Paint
+                            c[0].label(RichText::new("Quick Presets").size(13.0).strong().color(TEXT_PRIMARY));
+                            c[0].add_space(6.0);
+                            c[0].horizontal(|ui| {
+                                if chip_button(ui, "Music", false) {
+                                    s.cfg.effect_tab = "music".into();
+                                    s.cfg.mode = "bars".into();
+                                    s.cfg.brightness = 0.85;
+                                    changed = true;
+                                }
+                                if chip_button(ui, "Work", false) {
+                                    s.cfg.effect_tab = "custom".into();
+                                    s.cfg.custom_mode = "custom_breathe".into();
+                                    s.cfg.theme = "ice".into();
+                                    s.cfg.brightness = 0.65;
+                                    changed = true;
+                                }
+                                if chip_button(ui, "Gaming", false) {
+                                    s.cfg.effect_tab = "music".into();
+                                    s.cfg.mode = "clash".into();
+                                    s.cfg.theme = "fire".into();
+                                    s.cfg.brightness = 1.0;
+                                    changed = true;
+                                }
+                                if chip_button(ui, "Night", false) {
+                                    s.cfg.effect_tab = "custom".into();
+                                    s.cfg.custom_mode = "custom_starlight".into();
+                                    s.cfg.theme = "ocean".into();
+                                    s.cfg.brightness = s.cfg.night_kb_bright;
+                                    self.monitors.set_all_brightness(s.cfg.night_hdmi_bright);
+                                    changed = true;
+                                }
+                            });
+
+                            c[0].add_space(8.0);
+                            if c[0]
+                                .checkbox(&mut s.cfg.app_aware_profiles, "App-Aware auto-switch (Code/Spotify/Games)")
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if !s.active_app_name.is_empty() {
+                                c[0].label(
+                                    RichText::new(format!("Active app: {}", s.active_app_name))
+                                        .size(11.0)
+                                        .color(TEXT_DIM),
+                                );
+                            }
+
+                            c[0].add_space(10.0);
+                            c[0].separator();
+                            c[0].add_space(8.0);
+
+                            c[0].label(RichText::new("Per-Key Paint").size(13.0).strong().color(TEXT_PRIMARY));
+                            c[0].label(
+                                RichText::new("Left-click/drag keys above to paint. Right-click to erase.")
+                                    .size(11.5)
+                                    .color(TEXT_DIM),
+                            );
+                            c[0].add_space(6.0);
+                            c[0].horizontal(|ui| {
+                                ui.label(RichText::new("Brush").size(12.0).color(TEXT_SECONDARY));
+                                ui.color_edit_button_srgb(&mut self.brush_color);
+                                if chip_button(ui, "Fill All", false) {
+                                    for slot in &mut s.cfg.paint_colors {
+                                        *slot = self.brush_color;
+                                    }
+                                    s.cfg.effect_tab = "custom".into();
+                                    s.cfg.custom_mode = "custom_paint".into();
+                                    changed = true;
+                                }
+                                if chip_button(ui, "Clear", false) {
+                                    for slot in &mut s.cfg.paint_colors {
+                                        *slot = [0, 0, 0];
+                                    }
+                                    s.cfg.effect_tab = "custom".into();
+                                    s.cfg.custom_mode = "custom_paint".into();
+                                    changed = true;
+                                }
+                            });
+
+                            // Right: Pomodoro Focus Timer + Battery + Night Schedule
+                            c[1].label(RichText::new("Pomodoro Focus Timer (Keys 1-0)").size(13.0).strong().color(TEXT_PRIMARY));
+                            c[1].add_space(6.0);
+                            let secs = s.pomodoro.remaining_sec.max(0.0) as u32;
+                            let phase_txt = if s.pomodoro.is_break { "BREAK" } else { "FOCUS" };
+                            c[1].horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{:02}:{:02}", secs / 60, secs % 60))
+                                        .size(20.0)
+                                        .strong()
+                                        .color(TEXT_PRIMARY),
+                                );
+                                ui.label(
+                                    RichText::new(phase_txt)
+                                        .size(11.5)
+                                        .strong()
+                                        .color(if s.pomodoro.is_break { SIGNAL_GREEN } else { SIGNAL_AMBER }),
+                                );
+                                ui.add_space(6.0);
+                                if chip_button(ui, if s.pomodoro.running { "Pause" } else { "Start" }, s.pomodoro.running) {
+                                    s.pomodoro.toggle();
+                                }
+                                if chip_button(ui, "Reset", false) {
+                                    s.pomodoro.reset();
+                                }
+                                if chip_button(ui, "Switch", false) {
+                                    s.pomodoro.switch_phase();
+                                }
+                            });
+
+                            c[1].add_space(10.0);
+                            c[1].separator();
+                            c[1].add_space(8.0);
+
+                            c[1].label(RichText::new("Battery & Night Schedule").size(13.0).strong().color(TEXT_PRIMARY));
+                            c[1].add_space(4.0);
+                            if c[1]
+                                .checkbox(&mut s.cfg.battery_indicator, "Battery indicator on Esc (<20% red, charging green)")
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if c[1]
+                                .checkbox(&mut s.cfg.night_schedule, "Auto-dim KB & HDMI at night")
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if s.cfg.night_schedule {
+                                egui::Grid::new("night_sched_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 5.0])
+                                    .show(&mut c[1], |ui| {
+                                        ui.label(RichText::new(format!("Start hour  {:02}:00", s.cfg.night_start_hour)).size(11.5).color(TEXT_SECONDARY));
+                                        if ui.add(egui::Slider::new(&mut s.cfg.night_start_hour, 18..=23).show_value(false)).changed() {
+                                            changed = true;
+                                        }
+                                        ui.end_row();
+
+                                        ui.label(RichText::new(format!("Night KB  {}%", (s.cfg.night_kb_bright * 100.0) as i32)).size(11.5).color(TEXT_SECONDARY));
+                                        if ui.add(egui::Slider::new(&mut s.cfg.night_kb_bright, 0.1..=0.8).show_value(false)).changed() {
+                                            changed = true;
+                                        }
+                                        ui.end_row();
+
+                                        ui.label(RichText::new(format!("Night HDMI  {}%", s.cfg.night_hdmi_bright)).size(11.5).color(TEXT_SECONDARY));
+                                        if ui.add(egui::Slider::new(&mut s.cfg.night_hdmi_bright, 10..=80).show_value(false)).changed() {
+                                            changed = true;
+                                        }
+                                        ui.end_row();
+                                    });
+                            }
+                        });
+                    }
+
                     NavSection::Hardware => {
                         ui.columns(2, |c| {
                             // Left: Connected Device Info + Driver
@@ -881,99 +1085,206 @@ impl eframe::App for PrismKeyApp {
                     }
 
                     NavSection::AudioDisplay => {
-                        ui.label(RichText::new("Audio & External Display").size(13.5).strong().color(TEXT_PRIMARY));
-                        ui.add_space(10.0);
-
-                        egui::Grid::new("audio_disp_grid")
-                            .num_columns(3)
-                            .spacing([14.0, 12.0])
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                // Volume row
+                                ui.label(RichText::new("Audio & External Display").size(13.5).strong().color(TEXT_PRIMARY));
+                                ui.add_space(8.0);
+
+                                // Master Volume row
                                 let (cur_vol, is_muted) = self.volume.get();
                                 let mut vol_pct = (cur_vol * 100.0).round() as u32;
-                                ui.label(RichText::new("Master Volume").size(12.5).color(TEXT_SECONDARY));
                                 ui.horizontal(|ui| {
-                                    ui.spacing_mut().slider_width = 320.0;
+                                    ui.label(RichText::new("Master Volume").size(12.0).color(TEXT_SECONDARY));
+                                    ui.spacing_mut().slider_width = 260.0;
                                     if ui.add(egui::Slider::new(&mut vol_pct, 0..=100).show_value(false)).changed() {
                                         self.volume.set_volume(vol_pct as f32 / 100.0);
                                     }
                                     ui.label(
                                         RichText::new(format!("{:3}%", if is_muted { 0 } else { vol_pct }))
-                                            .size(12.5)
+                                            .size(12.0)
                                             .strong()
                                             .color(TEXT_PRIMARY),
                                     );
+                                    let m_btn = egui::Button::new(
+                                        RichText::new(if is_muted { "Unmute" } else { "Mute" })
+                                            .size(11.5)
+                                            .color(if is_muted { Color32::WHITE } else { TEXT_PRIMARY }),
+                                    )
+                                    .fill(if is_muted { SIGNAL_RED } else { SURFACE })
+                                    .rounding(Rounding::same(5.0))
+                                    .min_size(Vec2::new(62.0, 22.0));
+                                    if ui.add(m_btn).clicked() {
+                                        self.volume.toggle_mute();
+                                    }
                                 });
-                                let m_btn = egui::Button::new(
-                                    RichText::new(if is_muted { "Unmute" } else { "Mute" })
-                                        .size(12.0)
-                                        .color(if is_muted { Color32::WHITE } else { TEXT_PRIMARY }),
-                                )
-                                .fill(if is_muted { SIGNAL_RED } else { SURFACE })
-                                .rounding(Rounding::same(5.0))
-                                .min_size(Vec2::new(68.0, 24.0));
-                                if ui.add(m_btn).clicked() {
-                                    self.volume.toggle_mute();
-                                }
-                                ui.end_row();
 
-                                // HDMI Monitor row
-                                let mon_list = self.monitors.monitors();
-                                ui.label(RichText::new("HDMI Brightness").size(12.5).color(TEXT_SECONDARY));
-                                if let Some(mon) = mon_list.first() {
-                                    let mut val = mon.cur;
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().slider_width = 320.0;
-                                        if ui.add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false)).changed() {
-                                            self.monitors.set_brightness(0, val);
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(8.0);
+
+                                // Multi-Monitor DDC/CI Pro
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("External Displays (DDC/CI Pro)").size(12.5).strong().color(TEXT_PRIMARY));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button("Rescan Monitors").clicked() {
+                                            self.monitors.rescan();
                                         }
-                                        ui.label(RichText::new(format!("{:3}%", val)).size(12.5).strong().color(TEXT_PRIMARY));
                                     });
-                                } else {
+                                });
+                                ui.add_space(4.0);
+                                let mon_list = self.monitors.monitors();
+                                if mon_list.is_empty() {
                                     ui.label(RichText::new("No DDC/CI external monitor detected").size(12.0).color(TEXT_DIM));
+                                } else {
+                                    for (idx, mon) in mon_list.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(&mon.name).size(12.0).strong().color(TEXT_PRIMARY));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui.small_button("DP").on_hover_text("Switch input to DisplayPort (VCP 0x60 = 15)").clicked() {
+                                                    self.monitors.set_input(idx, 15);
+                                                }
+                                                if ui.small_button("HDMI 2").on_hover_text("Switch input to HDMI 2 (VCP 0x60 = 18)").clicked() {
+                                                    self.monitors.set_input(idx, 18);
+                                                }
+                                                if ui.small_button("HDMI 1").on_hover_text("Switch input to HDMI 1 (VCP 0x60 = 17)").clicked() {
+                                                    self.monitors.set_input(idx, 17);
+                                                }
+                                                ui.label(RichText::new("Input:").size(11.0).color(TEXT_DIM));
+                                            });
+                                        });
+                                        ui.horizontal(|ui| {
+                                            let mut bval = mon.cur;
+                                            ui.label(RichText::new("Bright").size(11.5).color(TEXT_SECONDARY));
+                                            ui.spacing_mut().slider_width = 180.0;
+                                            if ui.add(egui::Slider::new(&mut bval, mon.min..=mon.max).show_value(false)).changed() {
+                                                self.monitors.set_brightness(idx, bval);
+                                            }
+                                            ui.label(RichText::new(format!("{:3}%", bval)).size(11.5).color(TEXT_PRIMARY));
+
+                                            if mon.has_contrast {
+                                                ui.add_space(12.0);
+                                                let mut cval = mon.contrast_cur;
+                                                ui.label(RichText::new("Contrast").size(11.5).color(TEXT_SECONDARY));
+                                                if ui.add(egui::Slider::new(&mut cval, mon.contrast_min..=mon.contrast_max).show_value(false)).changed() {
+                                                    self.monitors.set_contrast(idx, cval);
+                                                }
+                                                ui.label(RichText::new(format!("{:3}%", cval)).size(11.5).color(TEXT_PRIMARY));
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                    }
                                 }
-                                if ui.add(egui::Button::new("Rescan").min_size(Vec2::new(68.0, 24.0))).clicked() {
-                                    self.monitors.rescan();
-                                }
-                                ui.end_row();
 
-                                // Audio capture source
-                                ui.label(RichText::new("Audio Input").size(12.5).color(TEXT_SECONDARY));
-                                if ui.checkbox(&mut s.cfg.use_mic, "Capture from Microphone instead of System Audio").changed() {
-                                    s.reload_audio = true;
-                                    changed = true;
-                                }
-                                ui.label("");
-                                ui.end_row();
-                            });
+                                ui.add_space(8.0);
+                                ui.separator();
+                                ui.add_space(8.0);
 
-                        ui.add_space(16.0);
-                        ui.separator();
-                        ui.add_space(10.0);
+                                // Audio Capture Device + 3-Band EQ
+                                ui.label(RichText::new("Audio Capture & 3-Band EQ").size(12.5).strong().color(TEXT_PRIMARY));
+                                ui.add_space(5.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Device").size(12.0).color(TEXT_SECONDARY));
+                                    let cur_dev_label = if s.cfg.audio_device_id.is_empty() {
+                                        "Default (Auto-switch)".to_string()
+                                    } else {
+                                        self.audio_devices
+                                            .iter()
+                                            .find(|d| d.id == s.cfg.audio_device_id)
+                                            .map(|d| d.name.clone())
+                                            .unwrap_or_else(|| "Selected Device".to_string())
+                                    };
+                                    egui::ComboBox::from_id_salt("audio_dev_cb")
+                                        .width(230.0)
+                                        .selected_text(cur_dev_label)
+                                        .show_ui(ui, |ui| {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut s.cfg.audio_device_id,
+                                                    String::new(),
+                                                    "Default (Auto-switch)",
+                                                )
+                                                .changed()
+                                            {
+                                                s.reload_audio = true;
+                                                changed = true;
+                                            }
+                                            for dev in &self.audio_devices {
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut s.cfg.audio_device_id,
+                                                        dev.id.clone(),
+                                                        &dev.name,
+                                                    )
+                                                    .changed()
+                                                {
+                                                    s.reload_audio = true;
+                                                    changed = true;
+                                                }
+                                            }
+                                        });
+                                    if ui.small_button("Refresh").clicked() {
+                                        self.audio_devices = audio::enumerate_audio_devices(s.cfg.use_mic);
+                                    }
+                                    if ui.checkbox(&mut s.cfg.use_mic, "Mic mode").changed() {
+                                        s.cfg.audio_device_id.clear();
+                                        self.audio_devices = audio::enumerate_audio_devices(s.cfg.use_mic);
+                                        s.reload_audio = true;
+                                        changed = true;
+                                    }
+                                });
 
-                        ui.label(RichText::new("Global Shortcuts").size(12.5).strong().color(TEXT_PRIMARY));
-                        ui.add_space(6.0);
-                        egui::Grid::new("hk_grid")
-                            .num_columns(4)
-                            .spacing([16.0, 5.0])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("Ctrl + Alt + Left / Right").size(11.5).color(TEXT_PRIMARY));
-                                ui.label(RichText::new("Previous / Next effect").size(11.5).color(TEXT_DIM));
-                                ui.label(RichText::new("Ctrl + Alt + T").size(11.5).color(TEXT_PRIMARY));
-                                ui.label(RichText::new("Next palette").size(11.5).color(TEXT_DIM));
-                                ui.end_row();
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().slider_width = 110.0;
+                                    ui.label(RichText::new(format!("Bass {:.1}x", s.cfg.bass_gain)).size(11.5).color(TEXT_SECONDARY));
+                                    if ui.add(egui::Slider::new(&mut s.cfg.bass_gain, 0.0..=2.5).show_value(false)).changed() {
+                                        changed = true;
+                                    }
+                                    ui.label(RichText::new(format!("Mid {:.1}x", s.cfg.mid_gain)).size(11.5).color(TEXT_SECONDARY));
+                                    if ui.add(egui::Slider::new(&mut s.cfg.mid_gain, 0.0..=2.5).show_value(false)).changed() {
+                                        changed = true;
+                                    }
+                                    ui.label(RichText::new(format!("Treble {:.1}x", s.cfg.treble_gain)).size(11.5).color(TEXT_SECONDARY));
+                                    if ui.add(egui::Slider::new(&mut s.cfg.treble_gain, 0.0..=2.5).show_value(false)).changed() {
+                                        changed = true;
+                                    }
+                                    if ui.small_button("1.0").on_hover_text("Reset 3-band EQ").clicked() {
+                                        s.cfg.bass_gain = 1.0;
+                                        s.cfg.mid_gain = 1.0;
+                                        s.cfg.treble_gain = 1.0;
+                                        changed = true;
+                                    }
+                                });
 
-                                ui.label(RichText::new("Ctrl + Alt + Up / Down").size(11.5).color(TEXT_PRIMARY));
-                                ui.label(RichText::new("Keyboard brightness").size(11.5).color(TEXT_DIM));
-                                ui.label(RichText::new("Ctrl + Alt + P").size(11.5).color(TEXT_PRIMARY));
-                                ui.label(RichText::new("Pause / Resume").size(11.5).color(TEXT_DIM));
-                                ui.end_row();
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(8.0);
 
-                                ui.label(RichText::new("Fn + F1 / F2").size(11.5).color(TEXT_PRIMARY));
-                                ui.label(RichText::new("HDMI brightness (-/+5%)").size(11.5).color(TEXT_DIM));
-                                ui.label(RichText::new("Close window (X)").size(11.5).color(TEXT_PRIMARY));
-                                ui.label(RichText::new("Minimize to tray").size(11.5).color(TEXT_DIM));
-                                ui.end_row();
+                                ui.label(RichText::new("Global Shortcuts").size(12.0).strong().color(TEXT_PRIMARY));
+                                ui.add_space(4.0);
+                                egui::Grid::new("hk_grid")
+                                    .num_columns(4)
+                                    .spacing([14.0, 4.0])
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("Ctrl + Alt + Left / Right").size(11.0).color(TEXT_PRIMARY));
+                                        ui.label(RichText::new("Previous / Next effect").size(11.0).color(TEXT_DIM));
+                                        ui.label(RichText::new("Ctrl + Alt + T").size(11.0).color(TEXT_PRIMARY));
+                                        ui.label(RichText::new("Next palette").size(11.0).color(TEXT_DIM));
+                                        ui.end_row();
+
+                                        ui.label(RichText::new("Ctrl + Alt + Up / Down").size(11.0).color(TEXT_PRIMARY));
+                                        ui.label(RichText::new("Keyboard brightness").size(11.0).color(TEXT_DIM));
+                                        ui.label(RichText::new("Ctrl + Alt + P").size(11.0).color(TEXT_PRIMARY));
+                                        ui.label(RichText::new("Pause / Resume").size(11.0).color(TEXT_DIM));
+                                        ui.end_row();
+
+                                        ui.label(RichText::new("Fn + F1 / F2").size(11.0).color(TEXT_PRIMARY));
+                                        ui.label(RichText::new("HDMI brightness (-/+5%)").size(11.0).color(TEXT_DIM));
+                                        ui.label(RichText::new("Close window (X)").size(11.0).color(TEXT_PRIMARY));
+                                        ui.label(RichText::new("Minimize to tray").size(11.0).color(TEXT_DIM));
+                                        ui.end_row();
+                                    });
                             });
                     }
                 }
@@ -995,8 +1306,8 @@ fn main() -> eframe::Result<()> {
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([880.0, 520.0])
-            .with_min_inner_size([820.0, 490.0])
+            .with_inner_size([900.0, 550.0])
+            .with_min_inner_size([840.0, 510.0])
             .with_icon(create_window_icon()),
         ..Default::default()
     };
