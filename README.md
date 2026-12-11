@@ -46,7 +46,8 @@
 | **Khớp màu 1:1 với đèn thật** | Hiệu chỉnh đường cong **LED Gamma PWM (`x²`)** + đồng bộ khung hình tức thì |
 | **Quick Control Bar** | Kéo trực tiếp **Âm lượng Windows/Bluetooth + Mute** và **Độ sáng màn hình ngoài HDMI (DDC/CI)** |
 | **Phím sáng bàn phím → HDMI** | Bấm thẳng **`Fn + F1 / F2`** để tăng/giảm độ sáng màn hình ngoài (±5%) kể cả khi đã thu nhỏ app |
-| **System Tray thông minh** | Bấm `X` tự ẩn xuống khay hệ thống; chuột trái mở lại, chuột phải `Pause / Next Effect / Quit` |
+| **System Tray & Khởi động cùng Windows** | Bấm `X` ẩn xuống khay hệ thống; hỗ trợ **Start with Windows (`--minimized`)** tự chạy ngầm khi mở máy |
+| **Bảng thông số thiết bị (`CONNECTED DEVICE`)** | Hiển thị trực tiếp Model, Hãng, Kết nối/FPS, `VID:PID`, Firmware Rev, Matrix/LED và Serial |
 
 ### 🌈 28 Hiệu Ứng Chia 2 Tab Riêng Biệt
 
@@ -117,7 +118,8 @@
 | **1:1 LED Gamma Sync** | Hardware **PWM Gamma (`x²`)** + exact frame sync so physical LEDs match the on-screen preview |
 | **Quick Control Bar** | Dedicated **System/Bluetooth Volume + Mute** and **HDMI/DP Monitor Brightness (DDC/CI)** sliders |
 | **Direct HDMI Brightness Keys** | Press **`Fn + F1 / F2`** to adjust external HDMI monitor brightness (±5%) even while minimized to tray |
-| **Native System Tray** | Closing (`X`) minimizes cleanly to the Windows System Tray; left-click restores, right-click for quick actions |
+| **Native System Tray & Autostart** | Closing (`X`) minimizes to System Tray; **Start with Windows (`--minimized`)** launches silently at login |
+| **Live Connected Device Panel** | Displays Model, Vendor, Link/FPS, `VID:PID`, Firmware Rev, Matrix/LEDs, and Serial directly in-app |
 
 ### 🌈 28 Categorized Effects (2 Dedicated Tabs)
 
