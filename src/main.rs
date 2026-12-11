@@ -758,7 +758,7 @@ impl eframe::App for PrismKeyApp {
                             let active = s.cfg.theme == t;
                             let sw = theme_swatch(t, s.cfg.custom_color);
                             let btn = egui::Button::new(
-                                RichText::new(format!("● {t}")).size(11.5).color(if active {
+                                RichText::new(t).size(11.5).color(if active {
                                     Color32::WHITE
                                 } else {
                                     Color32::from_rgb(190, 198, 216)
@@ -935,7 +935,7 @@ impl eframe::App for PrismKeyApp {
                             .spacing([8.0, 2.5])
                             .show(ui, |ui| {
                                 ui.label(RichText::new("Model").size(11.0).color(TEXT_MUTED));
-                                ui.label(RichText::new(format!("{} · {}", di.vendor, di.product)).size(11.0).strong().color(Color32::WHITE));
+                                ui.label(RichText::new(format!("{} - {}", di.vendor, di.product)).size(11.0).strong().color(Color32::WHITE));
                                 ui.end_row();
 
                                 ui.label(RichText::new("Link").size(11.0).color(TEXT_MUTED));
