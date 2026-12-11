@@ -132,15 +132,25 @@ impl KeyboardDriver for AulaWirelessDriver {
             self.product.clone()
         };
         let serial_txt = if self.serial.is_empty() {
-            "N/A (not exposed by receiver)"
+            "N/A"
         } else {
             &self.serial
         };
+        let vid_pid = format!("{:04X}:{:04X}", self.vid, self.pid);
+        let fw = format!("0x{:04X}", self.rev);
+        let matrix = format!("16x6 ({} LEDs)", DEFAULT_75_LEDS.len());
         DeviceInfo {
             short_label: short,
+            vendor: self.vendor.clone(),
+            product: self.product.clone(),
+            connection: "2.4 GHz Wireless (~8.5 FPS)".into(),
+            vid_pid: vid_pid.clone(),
+            firmware: fw.clone(),
+            serial: serial_txt.into(),
+            matrix: matrix.clone(),
             tooltip: format!(
-                "Device: {}\nVendor: {}\nConnection: 2.4 GHz Wireless\nVID:PID: {:04X}:{:04X}\nFirmware Rev: 0x{:04X}\nSerial: {}\nMatrix: 16x6 ({} LEDs)",
-                self.product, self.vendor, self.vid, self.pid, self.rev, serial_txt, DEFAULT_75_LEDS.len()
+                "Device: {}\nVendor: {}\nConnection: 2.4 GHz Wireless\nVID:PID: {}\nFirmware Rev: {}\nSerial: {}\nMatrix: {}",
+                self.product, self.vendor, vid_pid, fw, serial_txt, matrix
             ),
         }
     }

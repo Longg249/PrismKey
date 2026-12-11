@@ -6,6 +6,7 @@ mod drivers;
 mod engine;
 mod features;
 mod monitor;
+mod startup;
 mod tray;
 mod visualizer;
 mod volume;
@@ -14,7 +15,7 @@ use config::{
     load_config, save_config, CUSTOM_CATEGORIES, CUSTOM_MODES, DRIVERS, IDLE_MODES,
     MUSIC_CATEGORIES, MUSIC_MODES, THEMES,
 };
-use eframe::egui::{self, Color32, Margin, RichText, Rounding, Stroke, Vec2};
+use eframe::egui::{self, Color32, IconData, Margin, RichText, Rounding, Stroke, Vec2};
 use engine::MusicRgbEngine;
 use monitor::MonitorController;
 use std::sync::atomic::Ordering;
@@ -22,13 +23,13 @@ use std::time::Duration;
 use tray::{TrayAction, TrayManager};
 use volume::VolumeController;
 
-const BG_DARK: Color32 = Color32::from_rgb(9, 9, 12);
-const CARD_BG: Color32 = Color32::from_rgb(17, 18, 24);
-const CARD_BORDER: Color32 = Color32::from_rgb(38, 40, 52);
+const BG_DARK: Color32 = Color32::from_rgb(9, 9, 13);
+const CARD_BG: Color32 = Color32::from_rgb(17, 18, 25);
+const CARD_BORDER: Color32 = Color32::from_rgb(40, 43, 58);
 const ACCENT: Color32 = Color32::from_rgb(108, 99, 255);
 const ACCENT_PINK: Color32 = Color32::from_rgb(244, 63, 130);
 const ACCENT_CYAN: Color32 = Color32::from_rgb(56, 189, 248);
-const TEXT_MUTED: Color32 = Color32::from_rgb(142, 149, 168);
+const TEXT_MUTED: Color32 = Color32::from_rgb(142, 150, 170);
 
 fn mode_label(m: &str) -> &'static str {
     match m {
@@ -88,24 +89,72 @@ fn theme_swatch(t: &str, custom: [u8; 3]) -> Color32 {
     }
 }
 
+fn create_window_icon() -> IconData {
+    let size = 32usize;
+    let mut rgba = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let fx = x as f32 / (size - 1) as f32;
+            let fy = y as f32 / (size - 1) as f32;
+            let dx = (fx - 0.5).abs();
+            let dy = (fy - 0.5).abs();
+            let in_rounded = dx < 0.44 && dy < 0.44 && (dx + dy) < 0.76;
+            let off = (y * size + x) * 4;
+            if in_rounded {
+                // Prism gradient background (Cyan -> Indigo -> Rose)
+                let r = (56.0 + fx * 188.0) as u8;
+                let g = (189.0 - fx * 126.0 + fy * 25.0).clamp(0.0, 255.0) as u8;
+                let b = (248.0 - fx * 90.0) as u8;
+                // Minimal 3x2 dark keycap dots inside icon
+                let gx = (x as i32 - 6) % 7;
+                let gy = (y as i32 - 9) % 8;
+                let is_key = x >= 6 && x < 26 && y >= 9 && y < 23 && gx < 5 && gy < 5;
+                if is_key {
+                    rgba[off] = 16;
+                    rgba[off + 1] = 18;
+                    rgba[off + 2] = 26;
+                    rgba[off + 3] = 255;
+                } else {
+                    rgba[off] = r;
+                    rgba[off + 1] = g;
+                    rgba[off + 2] = b;
+                    rgba[off + 3] = 255;
+                }
+            }
+        }
+    }
+    IconData {
+        rgba,
+        width: size as u32,
+        height: size as u32,
+    }
+}
+
 fn configure_style(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG_DARK;
     visuals.window_fill = BG_DARK;
-    visuals.extreme_bg_color = Color32::from_rgb(13, 14, 19);
+    visuals.extreme_bg_color = Color32::from_rgb(35, 39, 54); // visible slider rail!
+    visuals.slider_trailing_fill = true;
+
     visuals.widgets.noninteractive.bg_fill = CARD_BG;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, CARD_BORDER);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(26, 28, 36);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(26, 28, 36);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(44, 47, 60));
+
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(28, 31, 42);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(28, 31, 42);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(48, 52, 68));
     visuals.widgets.inactive.rounding = Rounding::same(6.0);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(36, 39, 52);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
+
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(40, 44, 60);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_CYAN);
     visuals.widgets.hovered.rounding = Rounding::same(6.0);
+
     visuals.widgets.active.bg_fill = ACCENT;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
     visuals.widgets.active.rounding = Rounding::same(6.0);
-    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(108, 99, 255, 75);
-    visuals.selection.stroke = Stroke::new(1.2_f32, ACCENT);
+
+    visuals.selection.bg_fill = ACCENT;
+    visuals.selection.stroke = Stroke::new(1.2_f32, Color32::WHITE);
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
@@ -117,15 +166,15 @@ fn configure_style(ctx: &egui::Context) {
 fn card_frame() -> egui::Frame {
     egui::Frame::none()
         .fill(CARD_BG)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
         .rounding(Rounding::same(11.0))
-        .inner_margin(Margin::symmetric(10.0, 8.0))
+        .inner_margin(Margin::symmetric(11.0, 9.0))
 }
 
 fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str>) {
     let resp = egui::Frame::none()
         .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)))
         .rounding(Rounding::same(11.0))
         .inner_margin(Margin::symmetric(8.0, 2.5))
         .show(ui, |ui| {
@@ -143,7 +192,6 @@ fn status_pill(ui: &mut egui::Ui, text: &str, dot: Color32, tooltip: Option<&str
 }
 
 struct KeyCapDef {
-    label: &'static str,
     col: usize,
     row: usize,
     x: f32,
@@ -151,96 +199,95 @@ struct KeyCapDef {
     is_knob: bool,
 }
 
-// Exact physical 75% layout mapped 1:1 to hardware 0x83 LED matrix (cols 0..15, rows 0..5)
 const PHYSICAL_75_KEYS: &[KeyCapDef] = &[
     // Row 0: Esc, F1-F12, Rotary Knob (16.0u)
-    KeyCapDef { label: "Esc", col: 0, row: 0, x: 0.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F1", col: 2, row: 0, x: 1.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F2", col: 3, row: 0, x: 2.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F3", col: 4, row: 0, x: 3.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F4", col: 5, row: 0, x: 4.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F5", col: 6, row: 0, x: 5.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F6", col: 7, row: 0, x: 6.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F7", col: 8, row: 0, x: 7.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F8", col: 9, row: 0, x: 8.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F9", col: 10, row: 0, x: 10.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F10", col: 11, row: 0, x: 11.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F11", col: 12, row: 0, x: 12.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F12", col: 13, row: 0, x: 13.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "VOL", col: 15, row: 0, x: 15.0, w: 1.0, is_knob: true },
-    // Row 1: Number row (16.0u)
-    KeyCapDef { label: "`", col: 0, row: 1, x: 0.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "1", col: 1, row: 1, x: 1.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "2", col: 2, row: 1, x: 2.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "3", col: 3, row: 1, x: 3.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "4", col: 4, row: 1, x: 4.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "5", col: 5, row: 1, x: 5.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "6", col: 6, row: 1, x: 6.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "7", col: 7, row: 1, x: 7.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "8", col: 8, row: 1, x: 8.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "9", col: 9, row: 1, x: 9.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "0", col: 10, row: 1, x: 10.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "-", col: 11, row: 1, x: 11.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "=", col: 12, row: 1, x: 12.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "Bksp", col: 13, row: 1, x: 13.0, w: 2.0, is_knob: false },
-    KeyCapDef { label: "Del", col: 15, row: 1, x: 15.0, w: 1.0, is_knob: false },
-    // Row 2: QWERTY (16.0u)
-    KeyCapDef { label: "Tab", col: 0, row: 2, x: 0.0, w: 1.5, is_knob: false },
-    KeyCapDef { label: "Q", col: 1, row: 2, x: 1.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "W", col: 2, row: 2, x: 2.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "E", col: 3, row: 2, x: 3.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "R", col: 4, row: 2, x: 4.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "T", col: 5, row: 2, x: 5.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "Y", col: 6, row: 2, x: 6.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "U", col: 7, row: 2, x: 7.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "I", col: 8, row: 2, x: 8.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "O", col: 9, row: 2, x: 9.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "P", col: 10, row: 2, x: 10.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "[", col: 11, row: 2, x: 11.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "]", col: 12, row: 2, x: 12.5, w: 1.0, is_knob: false },
-    KeyCapDef { label: "\\", col: 13, row: 2, x: 13.5, w: 1.5, is_knob: false },
-    KeyCapDef { label: "End", col: 15, row: 2, x: 15.0, w: 1.0, is_knob: false },
-    // Row 3: Home row (16.0u)
-    KeyCapDef { label: "Caps", col: 0, row: 3, x: 0.0, w: 1.75, is_knob: false },
-    KeyCapDef { label: "A", col: 1, row: 3, x: 1.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "S", col: 2, row: 3, x: 2.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "D", col: 3, row: 3, x: 3.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "F", col: 4, row: 3, x: 4.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "G", col: 5, row: 3, x: 5.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "H", col: 6, row: 3, x: 6.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "J", col: 7, row: 3, x: 7.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "K", col: 8, row: 3, x: 8.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "L", col: 9, row: 3, x: 9.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: ";", col: 10, row: 3, x: 10.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "'", col: 11, row: 3, x: 11.75, w: 1.0, is_knob: false },
-    KeyCapDef { label: "Enter", col: 13, row: 3, x: 12.75, w: 2.25, is_knob: false },
-    KeyCapDef { label: "PgUp", col: 15, row: 3, x: 15.0, w: 1.0, is_knob: false },
-    // Row 4: Shift row (16.0u)
-    KeyCapDef { label: "Shift", col: 0, row: 4, x: 0.0, w: 2.25, is_knob: false },
-    KeyCapDef { label: "Z", col: 1, row: 4, x: 2.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "X", col: 2, row: 4, x: 3.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "C", col: 3, row: 4, x: 4.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "V", col: 4, row: 4, x: 5.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "B", col: 5, row: 4, x: 6.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "N", col: 6, row: 4, x: 7.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "M", col: 7, row: 4, x: 8.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: ",", col: 8, row: 4, x: 9.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: ".", col: 9, row: 4, x: 10.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "/", col: 10, row: 4, x: 11.25, w: 1.0, is_knob: false },
-    KeyCapDef { label: "Shift", col: 13, row: 4, x: 12.25, w: 1.75, is_knob: false },
-    KeyCapDef { label: "^", col: 14, row: 4, x: 14.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "PgDn", col: 15, row: 4, x: 15.0, w: 1.0, is_knob: false },
-    // Row 5: Bottom row (16.0u)
-    KeyCapDef { label: "Ctrl", col: 0, row: 5, x: 0.0, w: 1.25, is_knob: false },
-    KeyCapDef { label: "Win", col: 1, row: 5, x: 1.25, w: 1.25, is_knob: false },
-    KeyCapDef { label: "Alt", col: 2, row: 5, x: 2.5, w: 1.25, is_knob: false },
-    KeyCapDef { label: "Space", col: 5, row: 5, x: 3.75, w: 6.25, is_knob: false },
-    KeyCapDef { label: "Alt", col: 8, row: 5, x: 10.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "Fn", col: 9, row: 5, x: 11.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "Ctrl", col: 10, row: 5, x: 12.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "<", col: 13, row: 5, x: 13.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: "v", col: 14, row: 5, x: 14.0, w: 1.0, is_knob: false },
-    KeyCapDef { label: ">", col: 15, row: 5, x: 15.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 0, row: 0, x: 0.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 2, row: 0, x: 1.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 3, row: 0, x: 2.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 4, row: 0, x: 3.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 5, row: 0, x: 4.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 6, row: 0, x: 5.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 7, row: 0, x: 6.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 8, row: 0, x: 7.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 9, row: 0, x: 8.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 10, row: 0, x: 10.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 11, row: 0, x: 11.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 12, row: 0, x: 12.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 13, row: 0, x: 13.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 15, row: 0, x: 15.0, w: 1.0, is_knob: true },
+    // Row 1 (16.0u)
+    KeyCapDef { col: 0, row: 1, x: 0.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 1, row: 1, x: 1.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 2, row: 1, x: 2.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 3, row: 1, x: 3.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 4, row: 1, x: 4.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 5, row: 1, x: 5.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 6, row: 1, x: 6.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 7, row: 1, x: 7.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 8, row: 1, x: 8.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 9, row: 1, x: 9.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 10, row: 1, x: 10.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 11, row: 1, x: 11.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 12, row: 1, x: 12.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 13, row: 1, x: 13.0, w: 2.0, is_knob: false },
+    KeyCapDef { col: 15, row: 1, x: 15.0, w: 1.0, is_knob: false },
+    // Row 2 (16.0u)
+    KeyCapDef { col: 0, row: 2, x: 0.0, w: 1.5, is_knob: false },
+    KeyCapDef { col: 1, row: 2, x: 1.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 2, row: 2, x: 2.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 3, row: 2, x: 3.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 4, row: 2, x: 4.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 5, row: 2, x: 5.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 6, row: 2, x: 6.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 7, row: 2, x: 7.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 8, row: 2, x: 8.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 9, row: 2, x: 9.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 10, row: 2, x: 10.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 11, row: 2, x: 11.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 12, row: 2, x: 12.5, w: 1.0, is_knob: false },
+    KeyCapDef { col: 13, row: 2, x: 13.5, w: 1.5, is_knob: false },
+    KeyCapDef { col: 15, row: 2, x: 15.0, w: 1.0, is_knob: false },
+    // Row 3 (16.0u)
+    KeyCapDef { col: 0, row: 3, x: 0.0, w: 1.75, is_knob: false },
+    KeyCapDef { col: 1, row: 3, x: 1.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 2, row: 3, x: 2.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 3, row: 3, x: 3.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 4, row: 3, x: 4.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 5, row: 3, x: 5.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 6, row: 3, x: 6.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 7, row: 3, x: 7.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 8, row: 3, x: 8.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 9, row: 3, x: 9.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 10, row: 3, x: 10.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 11, row: 3, x: 11.75, w: 1.0, is_knob: false },
+    KeyCapDef { col: 13, row: 3, x: 12.75, w: 2.25, is_knob: false },
+    KeyCapDef { col: 15, row: 3, x: 15.0, w: 1.0, is_knob: false },
+    // Row 4 (16.0u)
+    KeyCapDef { col: 0, row: 4, x: 0.0, w: 2.25, is_knob: false },
+    KeyCapDef { col: 1, row: 4, x: 2.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 2, row: 4, x: 3.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 3, row: 4, x: 4.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 4, row: 4, x: 5.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 5, row: 4, x: 6.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 6, row: 4, x: 7.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 7, row: 4, x: 8.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 8, row: 4, x: 9.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 9, row: 4, x: 10.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 10, row: 4, x: 11.25, w: 1.0, is_knob: false },
+    KeyCapDef { col: 13, row: 4, x: 12.25, w: 1.75, is_knob: false },
+    KeyCapDef { col: 14, row: 4, x: 14.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 15, row: 4, x: 15.0, w: 1.0, is_knob: false },
+    // Row 5 (16.0u)
+    KeyCapDef { col: 0, row: 5, x: 0.0, w: 1.25, is_knob: false },
+    KeyCapDef { col: 1, row: 5, x: 1.25, w: 1.25, is_knob: false },
+    KeyCapDef { col: 2, row: 5, x: 2.5, w: 1.25, is_knob: false },
+    KeyCapDef { col: 5, row: 5, x: 3.75, w: 6.25, is_knob: false },
+    KeyCapDef { col: 8, row: 5, x: 10.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 9, row: 5, x: 11.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 10, row: 5, x: 12.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 13, row: 5, x: 13.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 14, row: 5, x: 14.0, w: 1.0, is_knob: false },
+    KeyCapDef { col: 15, row: 5, x: 15.0, w: 1.0, is_knob: false },
 ];
 
 fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: bool) {
@@ -250,7 +297,6 @@ fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: b
     if is_knob {
         let c = kr.center();
         let rad = (kr.width().min(kr.height()) * 0.48).max(6.0);
-        // Brushed dark aluminum rotary knob with subtle rim & notch
         painter.circle_filled(c, rad + 1.5, Color32::from_rgb(8, 10, 15));
         painter.circle(
             c,
@@ -267,7 +313,6 @@ fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: b
         return;
     }
 
-    // Soft dual-layer switch-plate RGB underglow bleed
     if is_lit {
         let a_outer = ((lum as f32 / 255.0) * 34.0).clamp(8.0, 34.0) as u8;
         let a_inner = ((lum as f32 / 255.0) * 72.0).clamp(18.0, 72.0) as u8;
@@ -283,7 +328,6 @@ fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: b
         );
     }
 
-    // Keycap base skirt (darker bottom edge for 3D depth)
     let base_col = if is_lit {
         Color32::from_rgb(
             (18 + (rgb[0] as u16 * 185 / 255)) as u8,
@@ -305,7 +349,6 @@ fn draw_keycap(painter: &egui::Painter, kr: egui::Rect, rgb: [u8; 3], is_knob: b
     };
     painter.rect(kr, 4.8, base_col, Stroke::new(1.0_f32, rim_col));
 
-    // Sculpted keycap top dish (clean blank PBT aesthetic, no text clutter)
     let top_rect = egui::Rect::from_min_max(
         egui::pos2(kr.min.x + 2.0, kr.min.y + 1.5),
         egui::pos2(kr.max.x - 2.0, kr.max.y - 3.0),
@@ -329,16 +372,26 @@ struct PrismKeyApp {
     tray: TrayManager,
     monitors: MonitorController,
     volume: VolumeController,
+    autostart: bool,
+    start_minimized_pending: bool,
 }
 
 impl PrismKeyApp {
-    fn new() -> Self {
+    fn new(start_minimized: bool) -> Self {
         let cfg = load_config();
         let engine = MusicRgbEngine::start(cfg);
         let monitors = MonitorController::start();
         let tray = TrayManager::start(monitors.adjuster());
         let volume = VolumeController::start();
-        Self { engine, tray, monitors, volume }
+        let autostart = startup::is_autostart_enabled();
+        Self {
+            engine,
+            tray,
+            monitors,
+            volume,
+            autostart,
+            start_minimized_pending: start_minimized,
+        }
     }
 }
 
@@ -346,7 +399,13 @@ impl eframe::App for PrismKeyApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(33));
 
-        // Minimize to System Tray when user clicks the Close (X) button
+        // If launched at Windows startup with --minimized, hide straight to tray
+        if self.start_minimized_pending {
+            self.start_minimized_pending = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        // Minimize to System Tray when user clicks Close (X)
         if ctx.input(|i| i.viewport().close_requested())
             && !self.tray.force_quit.load(Ordering::SeqCst)
         {
@@ -357,7 +416,6 @@ impl eframe::App for PrismKeyApp {
         let mut changed = false;
         let mut s = self.engine.state.lock().unwrap();
 
-        // Handle right-click System Tray menu actions
         for act in self.tray.drain_actions() {
             match act {
                 TrayAction::TogglePause => s.paused = !s.paused,
@@ -379,7 +437,7 @@ impl eframe::App for PrismKeyApp {
             .frame(egui::Frame::none().fill(BG_DARK).inner_margin(Margin::same(11.0)))
             .show(ctx, |ui| {
                 // =============================================================
-                // 1. Compact Single-Row Header Bar
+                // 1. Header Bar
                 // =============================================================
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("PrismKey").size(20.0).strong().color(Color32::WHITE));
@@ -401,11 +459,7 @@ impl eframe::App for PrismKeyApp {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let pause_bg = if s.paused {
-                            Color32::from_rgb(235, 85, 110)
-                        } else {
-                            ACCENT
-                        };
+                        let pause_bg = if s.paused { ACCENT_PINK } else { ACCENT };
                         let pause_txt = if s.paused { "Resume" } else { "Pause" };
                         let btn = egui::Button::new(
                             RichText::new(pause_txt).size(12.0).strong().color(Color32::WHITE),
@@ -430,17 +484,16 @@ impl eframe::App for PrismKeyApp {
                 ui.add_space(7.0);
 
                 // =============================================================
-                // 2. Hero Live Keyboard Preview Card (Compact 142px)
+                // 2. Hero Sculpted Keyboard Preview Card
                 // =============================================================
                 card_frame().show(ui, |ui| {
-                    let preview_h = 142.0;
+                    let preview_h = 138.0;
                     let (rect, _) = ui.allocate_exact_size(
                         Vec2::new(ui.available_width(), preview_h),
                         egui::Sense::hover(),
                     );
                     let painter = ui.painter();
 
-                    // Sleek anodized carbon-gunmetal keyboard case + pitch-black switch plate
                     painter.rect(
                         rect,
                         13.0,
@@ -455,13 +508,12 @@ impl eframe::App for PrismKeyApp {
                         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
                     );
 
-                    // Subtle side-light accent strips on left & right chassis edges
                     if s.cfg.side_mode > 0 {
                         let sc = s.cfg.side_color;
                         let strip_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 195);
                         let glow_col = Color32::from_rgba_unmultiplied(sc[0], sc[1], sc[2], 45);
-                        let sy0 = rect.min.y + 26.0;
-                        let sy1 = rect.max.y - 26.0;
+                        let sy0 = rect.min.y + 24.0;
+                        let sy1 = rect.max.y - 24.0;
                         let left_strip = egui::Rect::from_min_max(egui::pos2(rect.min.x + 1.5, sy0), egui::pos2(rect.min.x + 4.0, sy1));
                         let right_strip = egui::Rect::from_min_max(egui::pos2(rect.max.x - 4.0, sy0), egui::pos2(rect.max.x - 1.5, sy1));
                         painter.rect_filled(left_strip.expand(2.5), 3.0, glow_col);
@@ -505,19 +557,15 @@ impl eframe::App for PrismKeyApp {
 
                     ui.add_space(5.0);
 
-                    // Sleek Bass & Beat Meter
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("BASS").size(10.5).strong().color(TEXT_MUTED));
                         let bar_w = (ui.available_width() - 52.0).max(60.0);
                         let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 7.0), egui::Sense::hover());
                         let p = ui.painter();
-                        p.rect_filled(bar_rect, 3.5, Color32::from_rgb(26, 32, 46));
+                        p.rect_filled(bar_rect, 3.5, Color32::from_rgb(30, 34, 48));
                         let fill_w = bar_rect.width() * s.bass.clamp(0.0, 1.0);
                         if fill_w > 2.0 {
-                            let fill_rect = egui::Rect::from_min_size(
-                                bar_rect.min,
-                                Vec2::new(fill_w, bar_rect.height()),
-                            );
+                            let fill_rect = egui::Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
                             p.rect_filled(fill_rect, 3.5, if s.is_beat { ACCENT_PINK } else { ACCENT_CYAN });
                         }
 
@@ -526,10 +574,10 @@ impl eframe::App for PrismKeyApp {
                         let p2 = ui.painter();
                         let center = egui::pos2(dot_rect.min.x + 6.0, dot_rect.center().y);
                         if s.is_beat {
-                            p2.circle_filled(center, 6.0, Color32::from_rgba_unmultiplied(255, 56, 152, 70));
+                            p2.circle_filled(center, 6.0, Color32::from_rgba_unmultiplied(244, 63, 130, 75));
                             p2.circle_filled(center, 3.6, ACCENT_PINK);
                         } else {
-                            p2.circle_filled(center, 3.6, Color32::from_rgb(48, 56, 74));
+                            p2.circle_filled(center, 3.6, Color32::from_rgb(52, 58, 76));
                         }
                         p2.text(
                             egui::pos2(dot_rect.min.x + 14.0, dot_rect.center().y),
@@ -544,11 +592,10 @@ impl eframe::App for PrismKeyApp {
                 ui.add_space(7.0);
 
                 // =============================================================
-                // 2.5 Quick Control Bar: Audio/Bluetooth Volume & HDMI Brightness
+                // 3. Quick Control Bar: Audio/Bluetooth Volume & HDMI Brightness
                 // =============================================================
                 card_frame().show(ui, |ui| {
                     ui.columns(2, |qcols| {
-                        // Left: System / Bluetooth Audio Volume + Mute
                         qcols[0].horizontal(|ui| {
                             let (cur_vol, is_muted) = self.volume.get();
                             let mut vol_pct = (cur_vol * 100.0).round() as u32;
@@ -558,11 +605,7 @@ impl eframe::App for PrismKeyApp {
                                     .strong()
                                     .color(if is_muted { Color32::WHITE } else { ACCENT_CYAN }),
                             )
-                            .fill(if is_muted {
-                                Color32::from_rgb(210, 65, 95)
-                            } else {
-                                Color32::from_rgb(24, 34, 48)
-                            })
+                            .fill(if is_muted { ACCENT_PINK } else { Color32::from_rgb(24, 30, 44) })
                             .stroke(Stroke::new(1.0_f32, if is_muted { ACCENT_PINK } else { CARD_BORDER }))
                             .rounding(Rounding::same(6.0))
                             .min_size(Vec2::new(54.0, 22.0));
@@ -577,31 +620,19 @@ impl eframe::App for PrismKeyApp {
                                     .color(Color32::WHITE),
                             );
                             ui.spacing_mut().slider_width = (ui.available_width() - 14.0).max(100.0);
-                            if ui
-                                .add(egui::Slider::new(&mut vol_pct, 0..=100).show_value(false))
-                                .changed()
-                            {
+                            if ui.add(egui::Slider::new(&mut vol_pct, 0..=100).show_value(false)).changed() {
                                 self.volume.set_volume(vol_pct as f32 / 100.0);
                             }
                         });
 
-                        // Right: External HDMI Monitor Brightness (DDC/CI) + Scan
                         qcols[1].horizontal(|ui| {
                             let mon_list = self.monitors.monitors();
                             ui.label(RichText::new("HDMI").size(11.5).strong().color(Color32::from_rgb(255, 200, 80)));
                             if let Some(mon) = mon_list.first() {
                                 let mut val = mon.cur;
-                                ui.label(
-                                    RichText::new(format!("{:3}%", val))
-                                        .size(12.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                );
+                                ui.label(RichText::new(format!("{:3}%", val)).size(12.0).strong().color(Color32::WHITE));
                                 ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(90.0);
-                                if ui
-                                    .add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false))
-                                    .changed()
-                                {
+                                if ui.add(egui::Slider::new(&mut val, mon.min..=mon.max).show_value(false)).changed() {
                                     self.monitors.set_brightness(0, val);
                                 }
                             } else {
@@ -619,7 +650,7 @@ impl eframe::App for PrismKeyApp {
                 ui.add_space(7.0);
 
                 // =============================================================
-                // 3. Separated Music Effects vs Custom (No-Music) Effects Card
+                // 4. Effects & Themes Card
                 // =============================================================
                 card_frame().show(ui, |ui| {
                     let is_music = s.cfg.effect_tab != "custom";
@@ -630,7 +661,7 @@ impl eframe::App for PrismKeyApp {
                                 .strong()
                                 .color(if is_music { Color32::WHITE } else { TEXT_MUTED }),
                         )
-                        .fill(if is_music { ACCENT } else { Color32::from_rgb(24, 30, 44) })
+                        .fill(if is_music { ACCENT } else { Color32::from_rgb(24, 27, 37) })
                         .stroke(Stroke::new(1.0_f32, if is_music { ACCENT_CYAN } else { CARD_BORDER }))
                         .rounding(Rounding::same(6.5))
                         .min_size(Vec2::new(142.0, 24.0));
@@ -645,11 +676,7 @@ impl eframe::App for PrismKeyApp {
                                 .strong()
                                 .color(if !is_music { Color32::WHITE } else { TEXT_MUTED }),
                         )
-                        .fill(if !is_music {
-                            Color32::from_rgb(138, 86, 255)
-                        } else {
-                            Color32::from_rgb(24, 30, 44)
-                        })
+                        .fill(if !is_music { Color32::from_rgb(138, 86, 255) } else { Color32::from_rgb(24, 27, 37) })
                         .stroke(Stroke::new(1.0_f32, if !is_music { ACCENT_PINK } else { CARD_BORDER }))
                         .rounding(Rounding::same(6.5))
                         .min_size(Vec2::new(158.0, 24.0));
@@ -684,39 +711,27 @@ impl eframe::App for PrismKeyApp {
                                     RichText::new(cat_name)
                                         .size(11.0)
                                         .strong()
-                                        .color(if is_music {
-                                            Color32::from_rgb(110, 165, 245)
-                                        } else {
-                                            Color32::from_rgb(185, 140, 255)
-                                        }),
+                                        .color(if is_music { ACCENT_CYAN } else { Color32::from_rgb(185, 140, 255) }),
                                 );
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(4.5, 4.0);
                                     for &m in cat_modes {
-                                        let active = if is_music {
-                                            s.cfg.mode == m
-                                        } else {
-                                            s.cfg.custom_mode == m
-                                        };
-                                        let active_bg = if is_music {
-                                            ACCENT
-                                        } else {
-                                            Color32::from_rgb(138, 86, 255)
-                                        };
+                                        let active = if is_music { s.cfg.mode == m } else { s.cfg.custom_mode == m };
+                                        let active_bg = if is_music { ACCENT } else { Color32::from_rgb(138, 86, 255) };
                                         let btn = egui::Button::new(
                                             RichText::new(mode_label(m)).size(11.5).color(if active {
                                                 Color32::WHITE
                                             } else {
-                                                Color32::from_rgb(198, 208, 226)
+                                                Color32::from_rgb(200, 208, 224)
                                             }),
                                         )
-                                        .fill(if active { active_bg } else { Color32::from_rgb(26, 33, 48) })
+                                        .fill(if active { active_bg } else { Color32::from_rgb(26, 29, 40) })
                                         .stroke(Stroke::new(
                                             1.0_f32,
                                             if active {
                                                 if is_music { ACCENT_CYAN } else { ACCENT_PINK }
                                             } else {
-                                                Color32::from_rgb(40, 49, 68)
+                                                Color32::from_rgb(42, 46, 62)
                                             },
                                         ))
                                         .rounding(Rounding::same(6.0));
@@ -743,20 +758,16 @@ impl eframe::App for PrismKeyApp {
                             let active = s.cfg.theme == t;
                             let sw = theme_swatch(t, s.cfg.custom_color);
                             let btn = egui::Button::new(
-                                RichText::new(t).size(11.5).color(if active {
+                                RichText::new(format!("● {t}")).size(11.5).color(if active {
                                     Color32::WHITE
                                 } else {
-                                    Color32::from_rgb(185, 196, 215)
+                                    Color32::from_rgb(190, 198, 216)
                                 }),
                             )
-                            .fill(if active {
-                                Color32::from_rgb(38, 48, 70)
-                            } else {
-                                Color32::from_rgb(24, 30, 44)
-                            })
+                            .fill(if active { Color32::from_rgb(36, 40, 56) } else { Color32::from_rgb(23, 26, 36) })
                             .stroke(Stroke::new(
-                                if active { 1.4_f32 } else { 1.0_f32 },
-                                if active { sw } else { Color32::from_rgb(40, 49, 68) },
+                                if active { 1.5_f32 } else { 1.0_f32 },
+                                if active { sw } else { Color32::from_rgb(42, 46, 62) },
                             ))
                             .rounding(Rounding::same(12.0));
                             if ui.add(btn).clicked() {
@@ -774,20 +785,20 @@ impl eframe::App for PrismKeyApp {
                 ui.add_space(7.0);
 
                 // =============================================================
-                // 4. Balanced 3-Column Bottom Controls (Fits 100% Without Resize!)
+                // 5. Equal-Height 3-Column Bottom Cards (Zero Dead Space!)
                 // =============================================================
+                let col_min_h = 188.0;
                 ui.columns(3, |cols_ui| {
                     // Column 1: Tuning & Audio
                     card_frame().show(&mut cols_ui[0], |ui| {
+                        ui.set_min_height(col_min_h);
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("TUNING & AUDIO").size(10.5).strong().color(TEXT_MUTED));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let reset_all = egui::Button::new(
-                                    RichText::new("Reset").size(10.5).color(TEXT_MUTED),
-                                )
-                                .fill(Color32::from_rgb(26, 33, 48))
-                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(40, 49, 68)))
-                                .rounding(Rounding::same(5.0));
+                                let reset_all = egui::Button::new(RichText::new("Reset").size(10.5).color(TEXT_MUTED))
+                                    .fill(Color32::from_rgb(26, 29, 40))
+                                    .stroke(Stroke::new(1.0_f32, CARD_BORDER))
+                                    .rounding(Rounding::same(5.0));
                                 if ui.add(reset_all).on_hover_text("Reset all tuning sliders to default").clicked() {
                                     s.cfg.brightness = 0.85;
                                     s.cfg.sensitivity = 1.15;
@@ -797,11 +808,11 @@ impl eframe::App for PrismKeyApp {
                                 }
                             });
                         });
-                        ui.add_space(4.0);
+                        ui.add_space(5.0);
 
                         egui::Grid::new("tuning_grid")
                             .num_columns(2)
-                            .spacing([6.0, 5.0])
+                            .spacing([6.0, 6.0])
                             .show(ui, |ui| {
                                 ui.label(RichText::new(format!("Bright {}%", (s.cfg.brightness * 100.0) as i32)).size(11.5));
                                 if ui.add(egui::Slider::new(&mut s.cfg.brightness, 0.1..=1.0).show_value(false)).changed() {
@@ -843,7 +854,7 @@ impl eframe::App for PrismKeyApp {
 
                                 ui.label(RichText::new("No Music:").size(11.5));
                                 egui::ComboBox::from_id_salt("idle_cb")
-                                    .width(105.0)
+                                    .width(108.0)
                                     .selected_text(idle_label(&s.cfg.idle_mode))
                                     .show_ui(ui, |ui| {
                                         for &im in IDLE_MODES {
@@ -855,17 +866,18 @@ impl eframe::App for PrismKeyApp {
                                 ui.end_row();
                             });
 
-                        ui.add_space(3.0);
+                        ui.add_space(4.0);
                         if ui.checkbox(&mut s.cfg.use_mic, RichText::new("Use Microphone").size(11.5)).changed() {
                             s.reload_audio = true;
                             changed = true;
                         }
                     });
 
-                    // Column 2: Hardware & Overlays
+                    // Column 2: Hardware, Overlays & Startup
                     card_frame().show(&mut cols_ui[1], |ui| {
-                        ui.label(RichText::new("HARDWARE & OVERLAYS").size(10.5).strong().color(TEXT_MUTED));
-                        ui.add_space(4.0);
+                        ui.set_min_height(col_min_h);
+                        ui.label(RichText::new("HARDWARE & SYSTEM").size(10.5).strong().color(TEXT_MUTED));
+                        ui.add_space(5.0);
 
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Driver:").size(11.5));
@@ -899,18 +911,57 @@ impl eframe::App for PrismKeyApp {
                             s.reload_multi = true;
                             changed = true;
                         }
+                        if ui
+                            .checkbox(&mut self.autostart, RichText::new("Start with Windows (Tray)").size(11.5).color(ACCENT_CYAN))
+                            .on_hover_text("Automatically launch PrismKey minimized to System Tray at Windows login")
+                            .changed()
+                        {
+                            let ok = startup::set_autostart(self.autostart);
+                            if !ok {
+                                self.autostart = startup::is_autostart_enabled();
+                            }
+                        }
                     });
 
-                    // Column 3: Side Lights (USB-C)
+                    // Column 3: Connected Device Info + Side Lights (USB-C)
                     card_frame().show(&mut cols_ui[2], |ui| {
-                        ui.label(RichText::new("SIDE LIGHTS (USB-C)").size(10.5).strong().color(TEXT_MUTED));
+                        ui.set_min_height(col_min_h);
+                        ui.label(RichText::new("CONNECTED DEVICE").size(10.5).strong().color(TEXT_MUTED));
                         ui.add_space(4.0);
+
+                        let di = &s.driver_info;
+                        egui::Grid::new("dev_info_grid")
+                            .num_columns(2)
+                            .spacing([8.0, 2.5])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Model").size(11.0).color(TEXT_MUTED));
+                                ui.label(RichText::new(format!("{} · {}", di.vendor, di.product)).size(11.0).strong().color(Color32::WHITE));
+                                ui.end_row();
+
+                                ui.label(RichText::new("Link").size(11.0).color(TEXT_MUTED));
+                                ui.label(RichText::new(&di.connection).size(11.0).color(Color32::from_rgb(90, 230, 150)));
+                                ui.end_row();
+
+                                ui.label(RichText::new("ID / FW").size(11.0).color(TEXT_MUTED));
+                                ui.label(RichText::new(format!("{}  |  FW {}", di.vid_pid, di.firmware)).size(11.0).color(Color32::from_rgb(205, 212, 228)));
+                                ui.end_row();
+
+                                ui.label(RichText::new("Matrix").size(11.0).color(TEXT_MUTED));
+                                ui.label(RichText::new(format!("{}  |  SN: {}", di.matrix, di.serial)).size(11.0).color(Color32::from_rgb(185, 195, 215)));
+                                ui.end_row();
+                            });
+
+                        ui.add_space(5.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("SIDE LIGHTS (USB-C)").size(10.5).strong().color(TEXT_MUTED));
+                        ui.add_space(3.0);
 
                         let side_labels = ["Off", "Flow", "Breathe", "Static", "Neon"];
                         let cur_side = side_labels.get(s.cfg.side_mode as usize).copied().unwrap_or("Flow");
                         ui.horizontal(|ui| {
                             egui::ComboBox::from_id_salt("side_mode_cb")
-                                .width(84.0)
+                                .width(78.0)
                                 .selected_text(cur_side)
                                 .show_ui(ui, |ui| {
                                     for (idx, &lbl) in side_labels.iter().enumerate() {
@@ -932,37 +983,25 @@ impl eframe::App for PrismKeyApp {
                             }
                         });
 
-                        ui.add_space(6.0);
-                        egui::Grid::new("side_grid")
-                            .num_columns(2)
-                            .spacing([8.0, 6.0])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(format!("Speed ({})", s.cfg.side_speed)).size(11.5));
-                                if ui.add(egui::Slider::new(&mut s.cfg.side_speed, 0..=4).show_value(false)).changed() {
-                                    changed = true;
-                                }
-                                ui.end_row();
-
-                                ui.label(RichText::new(format!("Bright ({})", s.cfg.side_brightness)).size(11.5));
-                                if ui.add(egui::Slider::new(&mut s.cfg.side_brightness, 0..=4).show_value(false)).changed() {
-                                    changed = true;
-                                }
-                                ui.end_row();
-                            });
-
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Press Apply to write side LEDs safely (USB-C Wired).")
-                                .size(10.5)
-                                .color(TEXT_MUTED),
-                        );
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("Spd {}", s.cfg.side_speed)).size(11.0).color(TEXT_MUTED));
+                            ui.spacing_mut().slider_width = 72.0;
+                            if ui.add(egui::Slider::new(&mut s.cfg.side_speed, 0..=4).show_value(false)).changed() {
+                                changed = true;
+                            }
+                            ui.label(RichText::new(format!("Brt {}", s.cfg.side_brightness)).size(11.0).color(TEXT_MUTED));
+                            if ui.add(egui::Slider::new(&mut s.cfg.side_brightness, 0..=4).show_value(false)).changed() {
+                                changed = true;
+                            }
+                        });
                     });
                 });
 
                 ui.add_space(6.0);
 
                 // =============================================================
-                // 5. Compact Footer Hotkeys Bar
+                // 6. Footer Hotkeys Bar
                 // =============================================================
                 ui.horizontal_centered(|ui| {
                     ui.label(
@@ -988,18 +1027,20 @@ impl eframe::App for PrismKeyApp {
 }
 
 fn main() -> eframe::Result<()> {
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([920.0, 625.0])
-            .with_min_inner_size([860.0, 595.0]),
+            .with_inner_size([940.0, 650.0])
+            .with_min_inner_size([880.0, 620.0])
+            .with_icon(create_window_icon()),
         ..Default::default()
     };
     eframe::run_native(
         "PrismKey — Keyboard RGB Studio",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             configure_style(&cc.egui_ctx);
-            Ok(Box::new(PrismKeyApp::new()))
+            Ok(Box::new(PrismKeyApp::new(start_minimized)))
         }),
     )
 }

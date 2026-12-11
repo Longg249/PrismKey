@@ -236,11 +236,19 @@ impl KeyboardDriver for OpenRgbDriver {
         let vendor = if self.meta.vendor.is_empty() { "N/A" } else { &self.meta.vendor };
         let ver = if self.meta.version.is_empty() { "N/A" } else { &self.meta.version };
         let ser = if self.meta.serial.is_empty() { "N/A" } else { &self.meta.serial };
+        let matrix = format!("{}x{} ({} LEDs)", self.meta.cols, self.meta.rows, self.meta.num_leds);
         DeviceInfo {
             short_label: short,
+            vendor: vendor.into(),
+            product: self.meta.name.clone(),
+            connection: "OpenRGB SDK (~30 FPS)".into(),
+            vid_pid: "OpenRGB".into(),
+            firmware: ver.into(),
+            serial: ser.into(),
+            matrix: matrix.clone(),
             tooltip: format!(
-                "Device: {}\nVendor: {}\nConnection: OpenRGB SDK\nFirmware: {}\nSerial: {}\nMatrix: {}x{} ({} LEDs)",
-                self.meta.name, vendor, ver, ser, self.meta.cols, self.meta.rows, self.meta.num_leds
+                "Device: {}\nVendor: {}\nConnection: OpenRGB SDK\nFirmware: {}\nSerial: {}\nMatrix: {}",
+                self.meta.name, vendor, ver, ser, matrix
             ),
         }
     }

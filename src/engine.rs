@@ -2,7 +2,7 @@ use crate::audio::AudioAnalyzer;
 use crate::config::{save_config, AppConfig, CUSTOM_MODES, MUSIC_MODES, THEMES};
 use crate::drivers::aula_wired::AulaWiredDriver;
 use crate::drivers::openrgb::OpenRgbDriver;
-use crate::drivers::{create_driver, Grid, KeyboardDriver};
+use crate::drivers::{create_driver, DeviceInfo, Grid, KeyboardDriver};
 use crate::features::{
     GlobalHotkeyManager, HotkeyAction, ScreenAmbilight, SystemMonitorOverlay, TypingRippleOverlay,
 };
@@ -19,6 +19,7 @@ pub struct SharedState {
     pub is_beat: bool,
     pub is_idle: bool,
     pub paused: bool,
+    pub driver_info: DeviceInfo,
     pub driver_status: String,
     pub driver_tooltip: String,
     pub audio_status: String,
@@ -45,6 +46,7 @@ impl MusicRgbEngine {
             is_beat: false,
             is_idle: false,
             paused: false,
+            driver_info: DeviceInfo::default(),
             driver_status: "Connecting...".into(),
             driver_tooltip: "Scanning connected keyboards...".into(),
             audio_status: "Initializing...".into(),
@@ -126,8 +128,9 @@ impl Drop for MusicRgbEngine {
 
 fn update_driver_status(s: &mut SharedState, driver: &dyn KeyboardDriver) {
     let info = driver.device_info();
-    s.driver_status = info.short_label;
-    s.driver_tooltip = info.tooltip;
+    s.driver_status = info.short_label.clone();
+    s.driver_tooltip = info.tooltip.clone();
+    s.driver_info = info;
 }
 
 fn engine_loop(state: Arc<Mutex<SharedState>>, running: Arc<AtomicBool>) {

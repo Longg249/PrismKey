@@ -37,7 +37,30 @@ impl Grid {
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
     pub short_label: String,
+    pub vendor: String,
+    pub product: String,
+    pub connection: String,
+    pub vid_pid: String,
+    pub firmware: String,
+    pub serial: String,
+    pub matrix: String,
     pub tooltip: String,
+}
+
+impl Default for DeviceInfo {
+    fn default() -> Self {
+        Self {
+            short_label: "Connecting...".into(),
+            vendor: "-".into(),
+            product: "Scanning...".into(),
+            connection: "-".into(),
+            vid_pid: "-".into(),
+            firmware: "-".into(),
+            serial: "N/A".into(),
+            matrix: "16x6".into(),
+            tooltip: "Scanning connected keyboards...".into(),
+        }
+    }
 }
 
 pub trait KeyboardDriver: Send {
@@ -61,6 +84,13 @@ impl KeyboardDriver for PreviewDriver {
     fn device_info(&self) -> DeviceInfo {
         DeviceInfo {
             short_label: "Preview Mode".into(),
+            vendor: "Virtual".into(),
+            product: "On-Screen Preview".into(),
+            connection: "Demo (No Hardware)".into(),
+            vid_pid: "N/A".into(),
+            firmware: "-".into(),
+            serial: "N/A".into(),
+            matrix: "16x6 (Virtual)".into(),
             tooltip: "No physical keyboard connected.\nRunning live on-screen RGB preview (16x6).".into(),
         }
     }

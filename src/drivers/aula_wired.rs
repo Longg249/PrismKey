@@ -198,15 +198,25 @@ impl KeyboardDriver for AulaWiredDriver {
             format!("{} ({} LEDs)", self.product, self.active_leds.len())
         };
         let serial_txt = if self.serial.is_empty() {
-            "N/A (not exposed by firmware)"
+            "N/A"
         } else {
             &self.serial
         };
+        let vid_pid = format!("{:04X}:{:04X}", self.vid, self.pid);
+        let fw = format!("0x{:04X}", self.rev);
+        let matrix = format!("{}x{} ({} LEDs)", self.cols, self.rows, self.active_leds.len());
         DeviceInfo {
             short_label: short,
+            vendor: self.vendor.clone(),
+            product: self.product.clone(),
+            connection: "USB-C Wired (~20.8 FPS)".into(),
+            vid_pid: vid_pid.clone(),
+            firmware: fw.clone(),
+            serial: serial_txt.into(),
+            matrix: matrix.clone(),
             tooltip: format!(
-                "Device: {}\nVendor: {}\nConnection: USB-C Wired\nVID:PID: {:04X}:{:04X}\nFirmware Rev: 0x{:04X}\nSerial: {}\nMatrix: {}x{} ({} LEDs)",
-                self.product, self.vendor, self.vid, self.pid, self.rev, serial_txt, self.cols, self.rows, self.active_leds.len()
+                "Device: {}\nVendor: {}\nConnection: USB-C Wired\nVID:PID: {}\nFirmware Rev: {}\nSerial: {}\nMatrix: {}",
+                self.product, self.vendor, vid_pid, fw, serial_txt, matrix
             ),
         }
     }
