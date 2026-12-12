@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     FindWindowW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostThreadMessageW,
     RegisterClassW, SetForegroundWindow, ShowWindow, TrackPopupMenu, CW_USEDEFAULT, HMENU,
-    IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
+    IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
     TPM_LEFTALIGN, WM_APP, WM_CLOSE, WM_COMMAND, WM_INPUT, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
     WM_QUIT, WM_RBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_OVERLAPPED,
 };
@@ -61,6 +61,14 @@ pub fn show_main_window() {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+pub fn hide_main_window() {
+    if let Some(hwnd) = find_main_hwnd() {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
 }

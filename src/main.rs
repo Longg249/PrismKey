@@ -387,8 +387,14 @@ impl eframe::App for PrismKeyApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(33));
 
+        if self.tray.force_quit.load(Ordering::SeqCst) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
         if self.start_minimized_pending {
             self.start_minimized_pending = false;
+            tray::hide_main_window();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
 
@@ -396,6 +402,7 @@ impl eframe::App for PrismKeyApp {
             && !self.tray.force_quit.load(Ordering::SeqCst)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            tray::hide_main_window();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
 
@@ -1305,6 +1312,8 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([920.0, 560.0])
             .with_max_inner_size([920.0, 560.0])
             .with_resizable(false)
+            .with_close_button(true)
+            .with_minimize_button(true)
             .with_maximize_button(false)
             .with_fullscreen(false)
             .with_icon(create_window_icon()),
