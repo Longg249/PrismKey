@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use sysinfo::System;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
     ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
@@ -23,8 +23,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IsIconic,
-    IsWindow, IsZoomed, PostThreadMessageW, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY, WM_QUIT,
+    EnumWindows, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostThreadMessageW, MSG,
+    SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY, WM_QUIT,
 };
 
 // =============================================================================
@@ -704,9 +705,48 @@ struct WinAnim {
     t: f32, // 0.0 -> 1.0
 }
 
+#[derive(Clone, Copy)]
+struct WinSnapshot {
+    zoomed: bool,
+    iconic: bool,
+    area: i64,
+}
+
+unsafe extern "system" fn enum_visible_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if !IsWindowVisible(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let iconic = IsIconic(hwnd).as_bool();
+    let zoomed = IsZoomed(hwnd).as_bool();
+    let mut rc = RECT::default();
+    let area = if !iconic && GetWindowRect(hwnd, &mut rc).is_ok() {
+        let w = (rc.right - rc.left).max(0) as i64;
+        let h = (rc.bottom - rc.top).max(0) as i64;
+        if w < 180 || h < 120 {
+            return BOOL(1);
+        }
+        w * h
+    } else if iconic {
+        0
+    } else {
+        return BOOL(1);
+    };
+    let list = &mut *(lparam.0 as *mut Vec<(isize, WinSnapshot)>);
+    list.push((
+        hwnd.0 as isize,
+        WinSnapshot {
+            zoomed,
+            iconic,
+            area,
+        },
+    ));
+    BOOL(1)
+}
+
 pub struct WindowFxOverlay {
-    states: HashMap<isize, (bool, bool)>, // hwnd -> (was_zoomed, was_iconic)
-    prev_fg: isize,
+    states: HashMap<isize, WinSnapshot>,
+    initialized: bool,
+    last_trigger: Instant,
     anims: Vec<WinAnim>,
 }
 
@@ -714,62 +754,64 @@ impl WindowFxOverlay {
     pub fn new() -> Self {
         Self {
             states: HashMap::new(),
-            prev_fg: 0,
+            initialized: false,
+            last_trigger: Instant::now() - Duration::from_secs(1),
             anims: Vec::new(),
         }
     }
 
     pub fn update_and_apply(&mut self, grid: &mut Grid, brightness: f32, dt: f32) {
+        let mut current: Vec<(isize, WinSnapshot)> = Vec::with_capacity(32);
         unsafe {
-            // Check if the previously active window was just minimized
-            if self.prev_fg != 0 {
-                let ph = HWND(self.prev_fg as *mut _);
-                if IsWindow(ph).as_bool() {
-                    let now_iconic = IsIconic(ph).as_bool();
-                    let now_zoomed = IsZoomed(ph).as_bool();
-                    if let Some((wz, wi)) = self.states.get_mut(&self.prev_fg) {
-                        if now_iconic && !*wi {
-                            self.anims.push(WinAnim {
-                                kind: WinAnimKind::Collapse,
-                                t: 0.0,
-                            });
-                        }
-                        *wz = now_zoomed;
-                        *wi = now_iconic;
-                    }
-                } else {
-                    self.states.remove(&self.prev_fg);
+            let _ = EnumWindows(
+                Some(enum_visible_windows_proc),
+                LPARAM(&mut current as *mut Vec<(isize, WinSnapshot)> as isize),
+            );
+        }
+
+        if !self.initialized {
+            for (id, snap) in current {
+                self.states.insert(id, snap);
+            }
+            self.initialized = true;
+            return;
+        }
+
+        let mut triggered: Option<WinAnimKind> = None;
+        let mut next_states: HashMap<isize, WinSnapshot> = HashMap::with_capacity(current.len());
+
+        for (id, snap) in current {
+            if let Some(&prev) = self.states.get(&id) {
+                let became_zoomed = snap.zoomed && !prev.zoomed;
+                let restored_from_min = !snap.iconic && prev.iconic;
+                let became_much_bigger = !snap.iconic
+                    && !prev.iconic
+                    && prev.area > 0
+                    && snap.area > prev.area * 135 / 100
+                    && snap.area > 450_000;
+
+                let became_iconic = snap.iconic && !prev.iconic;
+                let unzoomed = !snap.zoomed && prev.zoomed && !snap.iconic;
+                let became_much_smaller = !snap.iconic
+                    && !prev.iconic
+                    && snap.area > 0
+                    && prev.area > snap.area * 135 / 100
+                    && prev.area > 450_000;
+
+                if became_zoomed || restored_from_min || became_much_bigger {
+                    triggered = Some(WinAnimKind::Expand);
+                } else if became_iconic || unzoomed || became_much_smaller {
+                    triggered = Some(WinAnimKind::Collapse);
                 }
             }
+            next_states.insert(id, snap);
+        }
+        self.states = next_states;
 
-            // Check current foreground window for maximize or un-minimize restore
-            let fg = GetForegroundWindow();
-            let fg_id = fg.0 as isize;
-            if fg_id != 0 {
-                let now_zoomed = IsZoomed(fg).as_bool();
-                let now_iconic = IsIconic(fg).as_bool();
-                if let Some((wz, wi)) = self.states.get_mut(&fg_id) {
-                    if (now_zoomed && !*wz) || (!now_iconic && *wi) {
-                        self.anims.push(WinAnim {
-                            kind: WinAnimKind::Expand,
-                            t: 0.0,
-                        });
-                    } else if !now_zoomed && *wz && !now_iconic {
-                        // Un-maximize (shrink back to normal window)
-                        self.anims.push(WinAnim {
-                            kind: WinAnimKind::Collapse,
-                            t: 0.0,
-                        });
-                    }
-                    *wz = now_zoomed;
-                    *wi = now_iconic;
-                } else {
-                    if self.states.len() > 64 {
-                        self.states.clear();
-                    }
-                    self.states.insert(fg_id, (now_zoomed, now_iconic));
-                }
-                self.prev_fg = fg_id;
+        if let Some(kind) = triggered {
+            if self.last_trigger.elapsed() >= Duration::from_millis(160) {
+                self.last_trigger = Instant::now();
+                self.anims.push(WinAnim { kind, t: 0.0 });
             }
         }
 
@@ -777,7 +819,7 @@ impl WindowFxOverlay {
             return;
         }
 
-        const DURATION: f32 = 0.45;
+        const DURATION: f32 = 0.55;
         for a in &mut self.anims {
             a.t += dt / DURATION;
         }
@@ -788,26 +830,26 @@ impl WindowFxOverlay {
 
         for a in &self.anims {
             let ease = 1.0 - (1.0 - a.t).powi(3);
-            let fade = (1.0 - a.t).powf(0.8);
+            let fade = (1.0 - a.t).powf(0.75);
             let (cy, target_r, base_rgb) = match a.kind {
                 WinAnimKind::Expand => (
                     (grid.rows as f32 - 1.0) * 0.5,
                     ease * max_r,
-                    [110.0f32, 230.0, 255.0], // crisp cyan-white burst
+                    [130.0f32, 240.0, 255.0], // crisp cyan-white burst
                 ),
                 WinAnimKind::Collapse => (
-                    (grid.rows as f32 - 0.5),
+                    grid.rows as f32 - 0.5,
                     (1.0 - ease) * max_r,
-                    [255.0f32, 165.0, 60.0], // warm amber collapse to taskbar
+                    [255.0f32, 165.0, 55.0], // warm amber collapse to taskbar
                 ),
             };
 
             for c in 0..grid.cols {
                 for r in 0..grid.rows {
                     let dx = c as f32 - cx;
-                    let dy = (r as f32 - cy) * 1.35;
+                    let dy = (r as f32 - cy) * 1.3;
                     let dist = (dx * dx + dy * dy).sqrt();
-                    let ring = (-((dist - target_r).powi(2)) / 2.2).exp() * fade;
+                    let ring = (-((dist - target_r).powi(2)) / 3.2).exp() * fade;
                     if ring > 0.04 {
                         let cur = grid.get(c, r);
                         let ar = (base_rgb[0] * ring * brightness) as u16;
