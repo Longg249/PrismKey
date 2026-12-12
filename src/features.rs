@@ -23,8 +23,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId,
-    PostThreadMessageW, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY, WM_QUIT,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsZoomed, PostThreadMessageW, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY, WM_QUIT,
 };
 
 // =============================================================================
@@ -687,4 +687,144 @@ fn get_foreground_exe_name() -> Option<String> {
 
 pub fn current_local_hour() -> u8 {
     unsafe { GetLocalTime().wHour as u8 }
+}
+
+// =============================================================================
+// 8. Window Maximize / Minimize Lighting Wave Overlay
+// =============================================================================
+
+#[derive(Clone, Copy)]
+enum WinAnimKind {
+    Expand,   // Maximize or restore from minimized -> center-out cyan-white burst
+    Collapse, // Minimize -> edges-inward amber wave collapsing toward bottom row
+}
+
+struct WinAnim {
+    kind: WinAnimKind,
+    t: f32, // 0.0 -> 1.0
+}
+
+pub struct WindowFxOverlay {
+    states: HashMap<isize, (bool, bool)>, // hwnd -> (was_zoomed, was_iconic)
+    prev_fg: isize,
+    anims: Vec<WinAnim>,
+}
+
+impl WindowFxOverlay {
+    pub fn new() -> Self {
+        Self {
+            states: HashMap::new(),
+            prev_fg: 0,
+            anims: Vec::new(),
+        }
+    }
+
+    pub fn update_and_apply(&mut self, grid: &mut Grid, brightness: f32, dt: f32) {
+        unsafe {
+            // Check if the previously active window was just minimized
+            if self.prev_fg != 0 {
+                let ph = HWND(self.prev_fg as *mut _);
+                if IsWindow(ph).as_bool() {
+                    let now_iconic = IsIconic(ph).as_bool();
+                    let now_zoomed = IsZoomed(ph).as_bool();
+                    if let Some((wz, wi)) = self.states.get_mut(&self.prev_fg) {
+                        if now_iconic && !*wi {
+                            self.anims.push(WinAnim {
+                                kind: WinAnimKind::Collapse,
+                                t: 0.0,
+                            });
+                        }
+                        *wz = now_zoomed;
+                        *wi = now_iconic;
+                    }
+                } else {
+                    self.states.remove(&self.prev_fg);
+                }
+            }
+
+            // Check current foreground window for maximize or un-minimize restore
+            let fg = GetForegroundWindow();
+            let fg_id = fg.0 as isize;
+            if fg_id != 0 {
+                let now_zoomed = IsZoomed(fg).as_bool();
+                let now_iconic = IsIconic(fg).as_bool();
+                if let Some((wz, wi)) = self.states.get_mut(&fg_id) {
+                    if (now_zoomed && !*wz) || (!now_iconic && *wi) {
+                        self.anims.push(WinAnim {
+                            kind: WinAnimKind::Expand,
+                            t: 0.0,
+                        });
+                    } else if !now_zoomed && *wz && !now_iconic {
+                        // Un-maximize (shrink back to normal window)
+                        self.anims.push(WinAnim {
+                            kind: WinAnimKind::Collapse,
+                            t: 0.0,
+                        });
+                    }
+                    *wz = now_zoomed;
+                    *wi = now_iconic;
+                } else {
+                    if self.states.len() > 64 {
+                        self.states.clear();
+                    }
+                    self.states.insert(fg_id, (now_zoomed, now_iconic));
+                }
+                self.prev_fg = fg_id;
+            }
+        }
+
+        if self.anims.is_empty() {
+            return;
+        }
+
+        const DURATION: f32 = 0.45;
+        for a in &mut self.anims {
+            a.t += dt / DURATION;
+        }
+        self.anims.retain(|a| a.t < 1.0);
+
+        let cx = (grid.cols as f32 - 1.0) * 0.5;
+        let max_r = (cx * cx + (grid.rows as f32).powi(2)).sqrt() + 1.0;
+
+        for a in &self.anims {
+            let ease = 1.0 - (1.0 - a.t).powi(3);
+            let fade = (1.0 - a.t).powf(0.8);
+            let (cy, target_r, base_rgb) = match a.kind {
+                WinAnimKind::Expand => (
+                    (grid.rows as f32 - 1.0) * 0.5,
+                    ease * max_r,
+                    [110.0f32, 230.0, 255.0], // crisp cyan-white burst
+                ),
+                WinAnimKind::Collapse => (
+                    (grid.rows as f32 - 0.5),
+                    (1.0 - ease) * max_r,
+                    [255.0f32, 165.0, 60.0], // warm amber collapse to taskbar
+                ),
+            };
+
+            for c in 0..grid.cols {
+                for r in 0..grid.rows {
+                    let dx = c as f32 - cx;
+                    let dy = (r as f32 - cy) * 1.35;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let ring = (-((dist - target_r).powi(2)) / 2.2).exp() * fade;
+                    if ring > 0.04 {
+                        let cur = grid.get(c, r);
+                        let ar = (base_rgb[0] * ring * brightness) as u16;
+                        let ag = (base_rgb[1] * ring * brightness) as u16;
+                        let ab = (base_rgb[2] * ring * brightness) as u16;
+                        grid.set(
+                            c,
+                            r,
+                            [
+                                (cur[0] as u16 + ar).min(255) as u8,
+                                (cur[1] as u16 + ag).min(255) as u8,
+                                (cur[2] as u16 + ab).min(255) as u8,
+                            ],
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -93,6 +93,7 @@ pub struct AppConfig {
 
     pub typing_ripple: bool,
     pub sys_monitor_frow: bool,
+    pub window_fx_overlay: bool,
     pub pure_black_bg: bool,
     pub use_mic: bool,
     pub audio_device_id: String, // empty = Windows Default
@@ -142,6 +143,7 @@ impl Default for AppConfig {
             idle_timeout_sec: 5.0,
             typing_ripple: false,
             sys_monitor_frow: false,
+            window_fx_overlay: true,
             pure_black_bg: true,
             use_mic: false,
             audio_device_id: String::new(),

@@ -1030,6 +1030,9 @@ impl eframe::App for PrismKeyApp {
                             if c[1].checkbox(&mut s.cfg.typing_ripple, "Typing ripple overlay").changed() {
                                 changed = true;
                             }
+                            if c[1].checkbox(&mut s.cfg.window_fx_overlay, "Window maximize/minimize wave").changed() {
+                                changed = true;
+                            }
                             if c[1].checkbox(&mut s.cfg.sys_monitor_frow, "F-row system monitor (F1-6 CPU, F7-12 RAM)").changed() {
                                 changed = true;
                             }

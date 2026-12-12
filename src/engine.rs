@@ -5,7 +5,7 @@ use crate::drivers::openrgb::OpenRgbDriver;
 use crate::drivers::{create_driver, DeviceInfo, Grid, KeyboardDriver};
 use crate::features::{
     current_local_hour, BatteryOverlay, ForegroundAppWatcher, GlobalHotkeyManager, HotkeyAction,
-    PomodoroTimer, ScreenAmbilight, SystemMonitorOverlay, TypingRippleOverlay,
+    PomodoroTimer, ScreenAmbilight, SystemMonitorOverlay, TypingRippleOverlay, WindowFxOverlay,
 };
 use crate::visualizer::Visualizer;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -156,6 +156,7 @@ fn engine_loop(
     let mut ambilight = ScreenAmbilight::new(driver.cols(), driver.rows());
     let mut sys_mon = SystemMonitorOverlay::new();
     let mut typing_ov = TypingRippleOverlay::new();
+    let mut window_fx_ov = WindowFxOverlay::new();
     let mut battery_ov = BatteryOverlay::new();
     let mut app_watcher = ForegroundAppWatcher::new();
     let mut audio = AudioAnalyzer::new(driver.cols(), init_cfg.use_mic, init_cfg.audio_device_id.clone());
@@ -393,6 +394,9 @@ fn engine_loop(
 
         if cfg.typing_ripple {
             typing_ov.update_and_apply(&mut grid, cfg.brightness, dt);
+        }
+        if cfg.window_fx_overlay {
+            window_fx_ov.update_and_apply(&mut grid, cfg.brightness, dt);
         }
         if cfg.sys_monitor_frow {
             sys_mon.apply(&mut grid, cfg.brightness);
