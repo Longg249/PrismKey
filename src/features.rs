@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use sysinfo::System;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
     ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
@@ -18,14 +18,16 @@ use windows::Win32::System::Threading::{
     GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
     MOD_NOREPEAT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostThreadMessageW, MSG,
-    SM_CXSCREEN, SM_CYSCREEN, WM_HOTKEY, WM_QUIT,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IsZoomed,
+    PostThreadMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, MSG, OBJID_WINDOW, SM_CXSCREEN, SM_CYSCREEN, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_HOTKEY, WM_QUIT,
 };
 
 // =============================================================================
@@ -691,13 +693,13 @@ pub fn current_local_hour() -> u8 {
 }
 
 // =============================================================================
-// 8. Window Maximize / Minimize Lighting Wave Overlay
+// 8. Window Maximize / Minimize Lighting Wave Overlay (Pure Event-Driven WinEventHook)
 // =============================================================================
 
 #[derive(Clone, Copy)]
 enum WinAnimKind {
     Expand,   // Maximize or restore from minimized -> center-out cyan-white burst
-    Collapse, // Minimize -> edges-inward amber wave collapsing toward bottom row
+    Collapse, // Minimize or un-maximize -> edges-inward amber wave collapsing toward bottom row
 }
 
 struct WinAnim {
@@ -705,110 +707,113 @@ struct WinAnim {
     t: f32, // 0.0 -> 1.0
 }
 
-#[derive(Clone, Copy)]
-struct WinSnapshot {
-    zoomed: bool,
-    iconic: bool,
-    area: i64,
-}
+static WIN_FX_QUEUE: Mutex<Option<Arc<Mutex<Vec<WinAnimKind>>>>> = Mutex::new(None);
+static WIN_ZOOM_MAP: Mutex<Option<HashMap<isize, bool>>> = Mutex::new(None);
 
-unsafe extern "system" fn enum_visible_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    if !IsWindowVisible(hwnd).as_bool() {
-        return BOOL(1);
+unsafe extern "system" fn win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    if hwnd.0.is_null() {
+        return;
     }
-    let iconic = IsIconic(hwnd).as_bool();
-    let zoomed = IsZoomed(hwnd).as_bool();
-    let mut rc = RECT::default();
-    let area = if !iconic && GetWindowRect(hwnd, &mut rc).is_ok() {
-        let w = (rc.right - rc.left).max(0) as i64;
-        let h = (rc.bottom - rc.top).max(0) as i64;
-        if w < 180 || h < 120 {
-            return BOOL(1);
+    let kind = match event {
+        EVENT_SYSTEM_MINIMIZESTART => Some(WinAnimKind::Collapse),
+        EVENT_SYSTEM_MINIMIZEEND => Some(WinAnimKind::Expand),
+        EVENT_OBJECT_LOCATIONCHANGE if id_object == OBJID_WINDOW.0 && id_child == 0 => {
+            let now_zoomed = IsZoomed(hwnd).as_bool();
+            let mut guard = WIN_ZOOM_MAP.lock().unwrap();
+            let map = guard.get_or_insert_with(HashMap::new);
+            let id = hwnd.0 as isize;
+            let res = match map.get(&id).copied() {
+                Some(was_zoomed) if now_zoomed && !was_zoomed => Some(WinAnimKind::Expand),
+                Some(was_zoomed) if !now_zoomed && was_zoomed => Some(WinAnimKind::Collapse),
+                None if now_zoomed => Some(WinAnimKind::Expand),
+                _ => None,
+            };
+            if map.len() > 128 {
+                map.clear();
+            }
+            map.insert(id, now_zoomed);
+            res
         }
-        w * h
-    } else if iconic {
-        0
-    } else {
-        return BOOL(1);
+        _ => None,
     };
-    let list = &mut *(lparam.0 as *mut Vec<(isize, WinSnapshot)>);
-    list.push((
-        hwnd.0 as isize,
-        WinSnapshot {
-            zoomed,
-            iconic,
-            area,
-        },
-    ));
-    BOOL(1)
+
+    if let Some(k) = kind {
+        if let Some(q) = WIN_FX_QUEUE.lock().unwrap().as_ref() {
+            q.lock().unwrap().push(k);
+        }
+    }
 }
 
 pub struct WindowFxOverlay {
-    states: HashMap<isize, WinSnapshot>,
-    initialized: bool,
+    queue: Arc<Mutex<Vec<WinAnimKind>>>,
+    tid: Arc<Mutex<u32>>,
+    thread: Option<JoinHandle<()>>,
     last_trigger: Instant,
     anims: Vec<WinAnim>,
 }
 
 impl WindowFxOverlay {
     pub fn new() -> Self {
+        let queue = Arc::new(Mutex::new(Vec::new()));
+        *WIN_FX_QUEUE.lock().unwrap() = Some(Arc::clone(&queue));
+        *WIN_ZOOM_MAP.lock().unwrap() = Some(HashMap::new());
+
+        let tid = Arc::new(Mutex::new(0u32));
+        let tid_clone = Arc::clone(&tid);
+        let thread = thread::spawn(move || unsafe {
+            *tid_clone.lock().unwrap() = GetCurrentThreadId();
+            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+            let h_min = SetWinEventHook(
+                EVENT_SYSTEM_MINIMIZESTART,
+                EVENT_SYSTEM_MINIMIZEEND,
+                None,
+                Some(win_event_proc),
+                0,
+                0,
+                flags,
+            );
+            let h_loc = SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                None,
+                Some(win_event_proc),
+                0,
+                0,
+                flags,
+            );
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {}
+            if !h_min.is_invalid() {
+                let _ = UnhookWinEvent(h_min);
+            }
+            if !h_loc.is_invalid() {
+                let _ = UnhookWinEvent(h_loc);
+            }
+        });
+
         Self {
-            states: HashMap::new(),
-            initialized: false,
+            queue,
+            tid,
+            thread: Some(thread),
             last_trigger: Instant::now() - Duration::from_secs(1),
             anims: Vec::new(),
         }
     }
 
     pub fn update_and_apply(&mut self, grid: &mut Grid, brightness: f32, dt: f32) {
-        let mut current: Vec<(isize, WinSnapshot)> = Vec::with_capacity(32);
-        unsafe {
-            let _ = EnumWindows(
-                Some(enum_visible_windows_proc),
-                LPARAM(&mut current as *mut Vec<(isize, WinSnapshot)> as isize),
-            );
-        }
-
-        if !self.initialized {
-            for (id, snap) in current {
-                self.states.insert(id, snap);
-            }
-            self.initialized = true;
-            return;
-        }
-
-        let mut triggered: Option<WinAnimKind> = None;
-        let mut next_states: HashMap<isize, WinSnapshot> = HashMap::with_capacity(current.len());
-
-        for (id, snap) in current {
-            if let Some(&prev) = self.states.get(&id) {
-                let became_zoomed = snap.zoomed && !prev.zoomed;
-                let restored_from_min = !snap.iconic && prev.iconic;
-                let became_much_bigger = !snap.iconic
-                    && !prev.iconic
-                    && prev.area > 0
-                    && snap.area > prev.area * 135 / 100
-                    && snap.area > 450_000;
-
-                let became_iconic = snap.iconic && !prev.iconic;
-                let unzoomed = !snap.zoomed && prev.zoomed && !snap.iconic;
-                let became_much_smaller = !snap.iconic
-                    && !prev.iconic
-                    && snap.area > 0
-                    && prev.area > snap.area * 135 / 100
-                    && prev.area > 450_000;
-
-                if became_zoomed || restored_from_min || became_much_bigger {
-                    triggered = Some(WinAnimKind::Expand);
-                } else if became_iconic || unzoomed || became_much_smaller {
-                    triggered = Some(WinAnimKind::Collapse);
-                }
-            }
-            next_states.insert(id, snap);
-        }
-        self.states = next_states;
-
-        if let Some(kind) = triggered {
+        let pending = {
+            let mut q = self.queue.lock().unwrap();
+            std::mem::take(&mut *q)
+        };
+        if let Some(kind) = pending.into_iter().last() {
             if self.last_trigger.elapsed() >= Duration::from_millis(160) {
                 self.last_trigger = Instant::now();
                 self.anims.push(WinAnim { kind, t: 0.0 });
@@ -835,12 +840,12 @@ impl WindowFxOverlay {
                 WinAnimKind::Expand => (
                     (grid.rows as f32 - 1.0) * 0.5,
                     ease * max_r,
-                    [130.0f32, 240.0, 255.0], // crisp cyan-white burst
+                    [130.0f32, 240.0, 255.0],
                 ),
                 WinAnimKind::Collapse => (
                     grid.rows as f32 - 0.5,
                     (1.0 - ease) * max_r,
-                    [255.0f32, 165.0, 55.0], // warm amber collapse to taskbar
+                    [255.0f32, 165.0, 55.0],
                 ),
             };
 
@@ -867,6 +872,20 @@ impl WindowFxOverlay {
                     }
                 }
             }
+        }
+    }
+}
+
+impl Drop for WindowFxOverlay {
+    fn drop(&mut self) {
+        let t = *self.tid.lock().unwrap();
+        if t != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(t, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
         }
     }
 }
